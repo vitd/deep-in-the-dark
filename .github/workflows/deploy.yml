@@ -46,6 +46,7 @@ jobs:
         run: |
           command -v blood
           blood --version
+      - run: npm ci
       - name: Bauen
         run: |
           set -o pipefail
