@@ -1,0 +1,719 @@
+namespace ditd
+
+pub fn init_geometry(mut g: Game) {
+    g.boat_center = v3(BOAT_X, BOAT_Y, BOAT_Z)
+    g.boat_boxes = make_boat_boxes()
+    g.boat_parts = make_boat_parts()
+    g.world_boxes.clear()
+    g.static_boxes.clear()
+    temple_generate(mut g)
+    temple_build_world(mut g)
+}
+
+pub fn empty_slots(n: u32) -> Vec<Slot> {
+    let v: Vec<Slot> = []
+    for _i in 0..n {
+        v.push(make_slot(ITEM_NONE, 0))
+    }
+    v
+}
+
+pub fn reset_run(mut g: Game, seed: u32) {
+    g.time = 0.0
+    g.rng = seed.to_u64().wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    if g.rng == 0 { g.rng = 1 }
+    g.ui = 0
+    g.cheat_unendlich = false
+    g.cheat_debug = false
+    g.cheat_labkarte = false
+    g.click_guard = 0
+    // Spieler
+    g.pos = v3(SPAWN_X, -1.3, SPAWN_Z)
+    g.vel = v3(0.0, 0.0, 0.0)
+    g.pstate = PSTATE_SWIM
+    g.yaw = -1.5707963
+    g.pitch = 0.0
+    g.grounded = false
+    g.climb_ladder = -1
+    g.climb_released = -1
+    g.climb_released_dir = 0
+    g.dive_boost = 1.0
+    g.speed_factor = 1.0
+    g.climbing_moving = false
+    g.in_water = true
+    g.underwater = false
+    // Werte
+    g.nahrung = 100.0
+    g.luft = 100.0
+    g.leben = 100.0
+    g.treibstoff = 0.0
+    g.pending_food = 0.0
+    g.pending_rate = 0.0
+    g.drown_active = false
+    g.drown_timer = 0.0
+    g.hit_flash = 0.0
+    g.death_code = 0
+    // Boot
+    g.boat_offset = v3(0.0, 0.0, 0.0)
+    g.boat_yaw = 0.0
+    g.boat_throttle = 0.0
+    g.boat_wheel = 0.0
+    g.boat_speed = 0.0
+    g.steering = false
+    g.motor_running = false
+    g.motor_eisen = 0.0
+    g.motor_gold = 0.0
+    g.motor_nyz = 0.0
+    g.motor_gly = 0.0
+    g.motor_fuel = 0.0
+    g.bridge_unlocked = false
+    g.sinking = false
+    g.sunk = false
+    g.monster_hits = 0
+    // Inventar
+    g.inv = empty_slots(INV_SLOTS)
+    g.hotbar = empty_slots(HOTBAR_SLOTS)
+    g.hotbar_sel = 0
+    g.craft_cells = empty_slots(9)
+    g.craft_result = 0
+    // Welt
+    g.resources.clear()
+    g.bubble_positions.clear()
+    g.traps.clear()
+    temple_place_features(mut g)
+    spawn_resources(mut g)
+    g.fish.clear()
+    g.big_fish.clear()
+    g.sharks.clear()
+    for _i in 0..14u32 {
+        let f: Fish = spawn_fish_entry(mut g, false, 8.0, 60.0)
+        g.fish.push(f)
+    }
+    for _i in 0..3u32 {
+        let f: Fish = spawn_fish_entry(mut g, true, 15.0, 70.0)
+        g.big_fish.push(f)
+    }
+    for _i in 0..3u32 {
+        let s: Shark = spawn_shark_entry(mut g)
+        g.sharks.push(s)
+    }
+    g.monster = Monster { x: 350.0, y: -0.5, z: 0.0, yaw: 0.0, state: 0, cooldown: 0.0, dormant: false, retreat_x: 1.0, retreat_z: 0.0 }
+    g.boss = Boss { x: 700.0, y: -80.0, z: 0.0, yaw: 0.0, state: 0, cooldown: 0.0, active: false, dormant: false }
+    g.giant = Giant { x: 945.0, z: 0.0, yaw: 0.0, state: 0, timer: 0.0, cooldown: 0.0 }
+    g.stalker = Stalker { visible: false, mode: 0, x: 0.0, y: 0.0, z: 0.0, timer: 0.0, look_timer: 0.0, pause: 90.0, blocked: false }
+    let has_sunkey: bool = rng_next(mut g.rng) < 0.001
+    g.sunkey = Sunkey { has: has_sunkey, visible: false, x: 0.0, y: 0.0, z: 0.0, timer: 0.0, look_timer: 0.0, pause: 120.0, blocked: false }
+    g.toasts.clear()
+    g.prompt = ""
+    g.prompt_kind = 0
+    g.interact_kind = 0
+    g.interact_idx = -1
+    g.stoerung = 0.0
+    g.shake = 0.0
+    g.why_timer = 0.0
+    g.why_stage = 0
+    g.parade_timer = 0.0
+    g.jump_timer = 0.0
+    g.jump_kind = 0
+    g.bubble_in = false
+    g.near_gold_found = 0
+    g.trap_protect = 0.0
+}
+
+pub fn start_new_game(mut g: Game, seed: u32) {
+    reset_run(mut g, seed)
+    g.state = 1
+}
+
+pub fn new_game_state() -> Game {
+    let g: Game = Game {
+        state: 0
+        time: 0.0
+        rng: 1u64
+        out: std.bytes.Bytes.new()
+        ui: 0
+        cheat_unendlich: false
+        cheat_debug: false
+        cheat_labkarte: false
+        settings_volume: 0.8
+        settings_sens: 1.0
+        click_guard: 0
+        pos: v3(SPAWN_X, -1.3, SPAWN_Z)
+        vel: v3(0.0, 0.0, 0.0)
+        pstate: PSTATE_SWIM
+        yaw: -1.5707963
+        pitch: 0.0
+        grounded: false
+        climb_ladder: -1
+        climb_released: -1
+        climb_released_dir: 0
+        dive_boost: 1.0
+        speed_factor: 1.0
+        climbing_moving: false
+        in_water: true
+        underwater: false
+        nahrung: 100.0
+        luft: 100.0
+        leben: 100.0
+        treibstoff: 0.0
+        pending_food: 0.0
+        pending_rate: 0.0
+        drown_active: false
+        drown_timer: 0.0
+        hit_flash: 0.0
+        death_code: 0
+        boat_center: v3(BOAT_X, BOAT_Y, BOAT_Z)
+        boat_offset: v3(0.0, 0.0, 0.0)
+        boat_yaw: 0.0
+        boat_throttle: 0.0
+        boat_wheel: 0.0
+        boat_speed: 0.0
+        steering: false
+        motor_running: false
+        motor_eisen: 0.0
+        motor_gold: 0.0
+        motor_nyz: 0.0
+        motor_gly: 0.0
+        motor_fuel: 0.0
+        bridge_unlocked: false
+        sinking: false
+        sunk: false
+        monster_hits: 0
+        inv: []
+        hotbar: []
+        hotbar_sel: 0
+        craft_cells: []
+        craft_result: 0
+        boat_boxes: []
+        boat_parts: []
+        static_boxes: []
+        world_boxes: []
+        bubble_positions: []
+        traps: []
+        maze_open_o: []
+        maze_open_s: []
+        fish: []
+        fish_respawn: []
+        big_fish: []
+        big_respawn: []
+        sharks: []
+        resources: []
+        monster: Monster { x: 350.0, y: -0.5, z: 0.0, yaw: 0.0, state: 0, cooldown: 0.0, dormant: false, retreat_x: 1.0, retreat_z: 0.0 }
+        boss: Boss { x: 700.0, y: -80.0, z: 0.0, yaw: 0.0, state: 0, cooldown: 0.0, active: false, dormant: false }
+        giant: Giant { x: 945.0, z: 0.0, yaw: 0.0, state: 0, timer: 0.0, cooldown: 0.0 }
+        stalker: Stalker { visible: false, mode: 0, x: 0.0, y: 0.0, z: 0.0, timer: 0.0, look_timer: 0.0, pause: 90.0, blocked: false }
+        sunkey: Sunkey { has: false, visible: false, x: 0.0, y: 0.0, z: 0.0, timer: 0.0, look_timer: 0.0, pause: 120.0, blocked: false }
+        prompt: ""
+        prompt_kind: 0
+        interact_kind: 0
+        interact_idx: -1
+        toasts: []
+        stoerung: 0.0
+        shake: 0.0
+        why_timer: 0.0
+        why_stage: 0
+        parade_timer: 0.0
+        jump_timer: 0.0
+        jump_kind: 0
+        bubble_in: false
+        near_gold_found: 0
+        trap_protect: 0.0
+    }
+    init_geometry(mut g)
+    reset_run(mut g, 12345u32)
+    g
+}
+
+pub fn swing_hammer(mut g: Game) {
+    if g.steering { return }
+    let hit: bool = shark_swing(mut g)
+    if !hit {
+        cmd_sound(mut g.out, 4, 0.35)
+    }
+}
+
+pub fn do_interact(mut g: Game) {
+    if g.steering {
+        toggle_steering(mut g)
+        return
+    }
+    let kind: u8 = g.interact_kind
+    let idx: i32 = g.interact_idx
+    if kind == 1 && idx >= 0 && idx.to_u64() < g.resources.len() {
+        let r: Resource = g.resources[idx.to_u64()]
+        if r.alive {
+            if pickup_item(mut g, r.item) {
+                r.alive = false
+                g.resources[idx.to_u64()] = r
+                toast(mut g, "${item_name(r.item)} +1", 2.0)
+                cmd_sound(mut g.out, 0, 0.7)
+                if r.fuel_barrel {
+                    let liters: u32 = rng_int(mut g.rng, 77)
+                    g.treibstoff += liters.to_f32()
+                    toast(mut g, "Treibstofffass: +${liters} L Treibstoff", 2.8)
+                }
+            } else {
+                toast(mut g, "Inventar voll!", 2.0)
+            }
+        }
+        return
+    }
+    if kind == 2 && idx >= 0 && idx.to_u64() < g.fish.len() {
+        let f: Fish = g.fish[idx.to_u64()]
+        if f.alive && f.dying <= 0.0 {
+            if pickup_item(mut g, ITEM_FISCH) {
+                f.alive = false
+                f.dying = 25.0
+                g.fish[idx.to_u64()] = f
+                toast(mut g, "Fisch +1", 2.0)
+                cmd_sound(mut g.out, 0, 0.7)
+            } else {
+                toast(mut g, "Inventar voll!", 2.0)
+            }
+        }
+        return
+    }
+    if kind == 3 && idx >= 0 && idx.to_u64() < g.big_fish.len() {
+        let f: Fish = g.big_fish[idx.to_u64()]
+        if f.alive && f.dying <= 0.0 {
+            if pickup_item(mut g, ITEM_GROSSFISCH) {
+                f.alive = false
+                f.dying = 120.0
+                g.big_fish[idx.to_u64()] = f
+                toast(mut g, "Großer Fisch +1", 2.0)
+                cmd_sound(mut g.out, 0, 0.7)
+            } else {
+                toast(mut g, "Inventar voll!", 2.0)
+            }
+        }
+        return
+    }
+    if kind == 4 {
+        g.ui = 2
+        g.craft_result = 0
+        return
+    }
+    if kind == 5 {
+        apply_to_motor(mut g)
+        return
+    }
+    if kind == 6 {
+        toggle_steering(mut g)
+        return
+    }
+    // nichts anvisiert: Hammer schwingen
+    swing_hammer(mut g)
+}
+
+// ---- cheats ----
+
+pub fn teleport_deck(mut g: Game) {
+    if g.steering { toggle_steering(mut g) }
+    g.pos = boat_local_to_world(g, v3(0.0, 1.5, 11.2))
+    g.vel = v3(0.0, 0.0, 0.0)
+    g.pstate = PSTATE_WALK
+    g.grounded = true
+    g.yaw = 0.0
+    g.pitch = 0.0
+}
+
+pub fn teleport_helm(mut g: Game) {
+    if g.steering { toggle_steering(mut g) }
+    g.pos = boat_local_to_world(g, helm_local())
+    g.vel = v3(0.0, 0.0, 0.0)
+    g.pstate = PSTATE_WALK
+    g.grounded = true
+    g.yaw = g.boat_yaw
+    g.pitch = 0.0
+}
+
+pub fn teleport_temple(mut g: Game, which: u32) {
+    if g.steering { toggle_steering(mut g) }
+    if which == 0 {
+        g.pos = v3(TT_X - 42.0, TT_BODEN + 1.2, TT_Z)
+        g.yaw = -1.5707963
+    } else if which == 1 {
+        g.pos = v3(TT_X + 32.2, TT_BODEN + 1.2, TT_Z)
+        g.yaw = 1.5707963
+    } else {
+        g.pos = v3(TT_X, TT_BODEN + 1.2, TT_Z)
+        g.yaw = 0.0
+    }
+    g.vel = v3(0.0, 0.0, 0.0)
+    g.pstate = PSTATE_DIVE
+    g.pitch = 0.0
+    toast(mut g, "Cheat: Tiefentempel", 2.0)
+}
+
+pub fn repair_motor_cheat(mut g: Game) {
+    if motor_complete(g) {
+        if !g.motor_running { finish_motor(mut g) }
+        return
+    }
+    g.motor_eisen = MOTOR_EISEN
+    g.motor_gold = MOTOR_GOLD
+    g.motor_nyz = MOTOR_NYZ
+    g.motor_gly = MOTOR_GLY
+    g.motor_fuel = MOTOR_FUEL
+    finish_motor(mut g)
+}
+
+pub fn cheat_action(mut g: Game, row: u32) {
+    if row == 0 {
+        teleport_deck(mut g)
+        g.ui = 0
+    } else if row == 1 {
+        teleport_helm(mut g)
+        g.ui = 0
+    } else if row == 2 {
+        teleport_temple(mut g, 0)
+        g.ui = 0
+    } else if row == 3 {
+        teleport_temple(mut g, 1)
+        g.ui = 0
+    } else if row == 4 {
+        teleport_temple(mut g, 2)
+        g.ui = 0
+    } else if row == 5 {
+        g.cheat_unendlich = !g.cheat_unendlich
+        if g.cheat_unendlich {
+            g.nahrung = 100.0
+            g.luft = 100.0
+            g.leben = 100.0
+            toast(mut g, "Cheat: Luft, Nahrung und Leben bleiben voll", 2.4)
+        } else {
+            toast(mut g, "Cheat: Luft, Nahrung und Leben wieder normal", 2.4)
+        }
+    } else if row == 6 {
+        g.treibstoff += 100.0
+        toast(mut g, "Cheat: +100 L Treibstoff", 2.2)
+    } else if row == 7 {
+        repair_motor_cheat(mut g)
+        g.ui = 0
+    } else if row == 8 {
+        for _i in 0..3u32 { let _ = inv_add_only(mut g, ITEM_EISEN) }
+        let _ = inv_add_only(mut g, ITEM_HOLZPLANKE)
+        let _ = inv_add_only(mut g, ITEM_HOLZPLANKE)
+        let _ = inv_add_only(mut g, ITEM_FASS)
+        let _ = inv_add_only(mut g, ITEM_FASS)
+        let _ = hotbar_add(mut g, ITEM_HAMMER)
+        toast(mut g, "Cheat: Material + Hammer + 2 Fässer", 2.4)
+    } else if row == 9 {
+        if g.sharks.len() > 0 {
+            g.sharks[0].x = g.pos.x + 8.0
+            g.sharks[0].y = minf(-1.0, g.pos.y - 2.0)
+            g.sharks[0].z = g.pos.z
+            g.sharks[0].state = 0
+            g.sharks[0].cooldown = 0.0
+        }
+        toast(mut g, "Cheat: Hai ist unterwegs", 2.2)
+        g.ui = 0
+    } else if row == 10 {
+        let mode: u8 = stalker_mode(g)
+        g.stalker.mode = mode
+        stalker_place(mut g, mode)
+        g.stalker.visible = true
+        g.stalker.look_timer = 0.0
+        g.stalker.timer = 30.0
+        toast(mut g, "Cheat: Der Stalker ist da …", 2.2)
+        g.ui = 0
+    } else if row == 11 {
+        g.sunkey.has = true
+        if g.underwater {
+            toast(mut g, "Cheat: Sunkey erscheint nur über Wasser", 2.2)
+        } else {
+            let eye: V3 = player_eye(g)
+            let f_flat: V3 = look_flat_forward(g.yaw)
+            g.sunkey.x = eye.x + f_flat.x * 100.0
+            g.sunkey.z = eye.z + f_flat.z * 100.0
+            g.sunkey.y = SEA_LEVEL + 0.3
+            g.sunkey.visible = true
+            g.sunkey.timer = 50.0
+            g.sunkey.look_timer = 0.0
+            toast(mut g, "Cheat: Sunkey steht am Rand des Nebels", 2.2)
+        }
+    } else if row == 12 {
+        // Boot in die Seemitte zum Riesen
+        if !g.motor_running { repair_motor_cheat(mut g) }
+        g.boat_offset = v3(945.0 - 130.0 - g.boat_center.x, 0.0, 0.0 - g.boat_center.z)
+        g.boat_yaw = -1.5707963
+        g.boat_throttle = 0.0
+        g.boat_speed = 0.0
+        g.steering = false
+        g.pos = boat_local_to_world(g, helm_local())
+        g.pstate = PSTATE_WALK
+        g.yaw = g.boat_yaw
+        g.pitch = 0.25
+        toast(mut g, "Cheat: Boot in der Seemitte – der Riese erhebt sich", 3.0)
+    } else if row == 13 {
+        // Boot ins Bossrevier
+        if !g.motor_running { repair_motor_cheat(mut g) }
+        g.boat_offset = v3(700.0 - 130.0 - g.boat_center.x, 0.0, 0.0 - g.boat_center.z)
+        g.boat_yaw = -1.5707963
+        g.boat_throttle = 0.0
+        g.boat_speed = 0.0
+        g.steering = false
+        g.pos = boat_local_to_world(g, helm_local())
+        g.pstate = PSTATE_WALK
+        g.yaw = g.boat_yaw
+        g.pitch = 0.25
+        toast(mut g, "Cheat: Bossrevier voraus – E am Steuer, W für volle Fahrt", 3.0)
+    }
+    g.ui = 0
+}
+
+// ---- input & UI ----
+
+pub fn handle_play_ui_click(mut g: Game, inp: Input) {
+    if g.ui == 1 {
+        if hit_rect(inp.px, inp.py, 700.0, 66.0, 44.0, 40.0) {
+            g.ui = 0
+            return
+        }
+        for i in 0..12u32 {
+            let r = inv_slot_rect(i)
+            if hit_rect(inp.px, inp.py, r.0, r.1, r.2, r.3) {
+                let slot: Slot = g.inv[i.to_u64()]
+                if slot.id != ITEM_NONE && slot.count > 0 {
+                    if hotbar_add(mut g, slot.id) {
+                        let _ = inv_consume(mut g, slot.id)
+                    } else {
+                        toast(mut g, "Schnellinventar voll!", 2.0)
+                    }
+                }
+                return
+            }
+        }
+        for i in 0..6u32 {
+            let r = hotbar_slot_rect(i)
+            if hit_rect(inp.px, inp.py, r.0, r.1, r.2, r.3) {
+                let slot: Slot = g.hotbar[i.to_u64()]
+                if slot.id != ITEM_NONE && slot.count > 0 {
+                    if inv_add_only(mut g, slot.id) {
+                        hotbar_remove_one(mut g, i)
+                    } else {
+                        toast(mut g, "Inventar voll!", 2.0)
+                    }
+                }
+                return
+            }
+        }
+        return
+    }
+    if g.ui == 2 {
+        if hit_rect(inp.px, inp.py, 748.0, 46.0, 44.0, 40.0) {
+            close_crafting(mut g)
+            return
+        }
+        for i in 0..9u32 {
+            let r = craft_cell_rect(i)
+            if hit_rect(inp.px, inp.py, r.0, r.1, r.2, r.3) {
+                craft_take_back(mut g, i.to_u64())
+                return
+            }
+        }
+        let rr = craft_result_rect()
+        if hit_rect(inp.px, inp.py, rr.0, rr.1, rr.2, rr.3) {
+            craft_try_craft(mut g)
+            return
+        }
+        for i in 0..12u32 {
+            let r = craft_inv_rect(i)
+            if hit_rect(inp.px, inp.py, r.0, r.1, r.2, r.3) {
+                let slot: Slot = g.inv[i.to_u64()]
+                if slot.id != ITEM_NONE && slot.count > 0 {
+                    craft_place(mut g, slot.id)
+                }
+                return
+            }
+        }
+        return
+    }
+    if g.ui == 3 {
+        for i in 0..15u32 {
+            let r = cheat_row_rect(i)
+            if hit_rect(inp.px, inp.py, r.0, r.1, r.2, r.3) {
+                cheat_action(mut g, i)
+                return
+            }
+        }
+    }
+}
+
+pub fn handle_state_click(mut g: Game, inp: Input) {
+    if inp.ppressed == 0 { return }
+    if g.state == 0 {
+        let r = menu_button_rect(0)
+        if hit_rect(inp.px, inp.py, r.0, r.1, r.2, r.3) {
+            start_new_game(mut g, inp.time.to_bits())
+        }
+    } else if g.state == 2 {
+        let r0 = menu_button_rect(0)
+        let r1 = menu_button_rect(1)
+        let r2 = menu_button_rect(2)
+        if hit_rect(inp.px, inp.py, r0.0, r0.1, r0.2, r0.3) { g.state = 1 }
+        else if hit_rect(inp.px, inp.py, r1.0, r1.1, r1.2, r1.3) { start_new_game(mut g, inp.time.to_bits()) }
+        else if hit_rect(inp.px, inp.py, r2.0, r2.1, r2.2, r2.3) { reset_run(mut g, inp.time.to_bits()); g.state = 0 }
+    } else if g.state == 3 {
+        let r0 = menu_button_rect(0)
+        let r1 = menu_button_rect(1)
+        if hit_rect(inp.px, inp.py, r0.0, r0.1, r0.2, r0.3) { start_new_game(mut g, inp.time.to_bits()) }
+        else if hit_rect(inp.px, inp.py, r1.0, r1.1, r1.2, r1.3) { reset_run(mut g, inp.time.to_bits()); g.state = 0 }
+    } else if g.state == 1 && g.ui != 0 {
+        handle_play_ui_click(mut g, inp)
+    }
+}
+
+pub fn handle_state_keys(mut g: Game, inp: Input) {
+    let pressed: u32 = inp.pressed
+    if g.state == 0 {
+        if (pressed & KEY_ENTER) != 0 { start_new_game(mut g, inp.time.to_bits()) }
+        return
+    }
+    if g.state == 2 {
+        if (pressed & (KEY_ESC | KEY_ENTER)) != 0 {
+            if (pressed & KEY_ESC) != 0 { g.state = 1 }
+            else { start_new_game(mut g, inp.time.to_bits()) }
+        } else if (pressed & KEY_M) != 0 {
+            reset_run(mut g, inp.time.to_bits())
+            g.state = 0
+        }
+        return
+    }
+    if g.state == 3 {
+        if (pressed & KEY_ENTER) != 0 { start_new_game(mut g, inp.time.to_bits()) }
+        else if (pressed & KEY_M) != 0 {
+            reset_run(mut g, inp.time.to_bits())
+            g.state = 0
+        }
+        return
+    }
+    if g.state == 1 {
+        if (pressed & KEY_ESC) != 0 {
+            if g.ui == 1 { g.ui = 0 }
+            else if g.ui == 2 { close_crafting(mut g) }
+            else if g.ui == 3 { g.ui = 0 }
+            else { g.state = 2 }
+            return
+        }
+        if (pressed & KEY_L) != 0 {
+            if g.ui == 3 { g.ui = 0 }
+            else if g.ui == 0 { g.ui = 3 }
+            return
+        }
+        if g.ui == 1 {
+            if (pressed & (KEY_TAB | KEY_I)) != 0 { g.ui = 0 }
+            return
+        }
+        if g.ui != 0 { return }
+        if (pressed & (KEY_TAB | KEY_I)) != 0 {
+            g.ui = 1
+            return
+        }
+        if g.steering { return }
+        if (pressed & KEY_1) != 0 { hotbar_use(mut g, 0) }
+        if (pressed & KEY_2) != 0 { hotbar_use(mut g, 1) }
+        if (pressed & KEY_3) != 0 { hotbar_use(mut g, 2) }
+        if (pressed & KEY_4) != 0 { hotbar_use(mut g, 3) }
+        if (pressed & KEY_5) != 0 { hotbar_use(mut g, 4) }
+        if (pressed & KEY_6) != 0 { hotbar_use(mut g, 5) }
+        if inp.wheel > 0.01 { g.hotbar_sel = (g.hotbar_sel + 1) % HOTBAR_SLOTS }
+        else if inp.wheel < -0.01 { g.hotbar_sel = (g.hotbar_sel + HOTBAR_SLOTS - 1) % HOTBAR_SLOTS }
+    }
+}
+
+pub fn update_play(mut g: Game, inp: Input) {
+    let dt: f32 = inp.dt
+    if g.ui != 0 {
+        // Overlays pausieren die Welt
+        update_toasts(mut g, dt)
+        return
+    }
+    if g.steering {
+        update_boat(mut g, inp)
+    } else {
+        update_player(mut g, inp)
+    }
+    // Unterwasser-Status
+    let eye: V3 = player_eye(g)
+    let wave: f32 = wave_height(eye.x, eye.z, g.time)
+    g.underwater = g.pstate == PSTATE_DIVE || eye.y < wave
+    g.in_water = g.pstate == PSTATE_SWIM || g.pstate == PSTATE_DIVE
+    update_temple_effects(mut g, inp)
+    update_stats(mut g, inp)
+    if g.state != 1 { return }
+    let player_in_water: bool = g.pstate == PSTATE_SWIM || g.pstate == PSTATE_DIVE
+    update_fish_list(mut g, inp, false)
+    update_fish_list(mut g, inp, true)
+    update_sharks(mut g, inp, player_in_water)
+    update_monster(mut g, inp, player_in_water)
+    update_boss(mut g, inp)
+    update_giant(mut g, inp)
+    update_stalker(mut g, inp)
+    update_sunkey(mut g, inp)
+    update_stoerung(mut g)
+    update_toasts(mut g, dt)
+    g.hit_flash = maxf(0.0, g.hit_flash - dt * 1.8)
+    if g.state != 1 { return }
+    // Jumpscare / Why-Sequenz
+    if g.jump_timer > 0.0 {
+        g.jump_timer -= dt
+        if g.jump_timer <= 0.0 {
+            g.jump_timer = 0.0
+            if g.jump_kind == 2 {
+                g.jump_kind = 0
+                g.state = 4
+                g.why_timer = 0.0
+                g.why_stage = 0
+            } else {
+                g.jump_kind = 0
+            }
+        }
+    }
+    if g.state != 1 { return }
+    update_interaction(mut g, inp)
+    if (inp.pressed & KEY_E) != 0 {
+        do_interact(mut g)
+    }
+    if g.state == 1 && g.ui == 0 && (inp.ppressed & 1) != 0 && !g.steering {
+        swing_hammer(mut g)
+    }
+    if g.parade_timer > 0.0 { g.parade_timer = maxf(0.0, g.parade_timer - dt) }
+}
+
+pub fn render_all(mut g: Game, inp: Input) {
+    render_env_and_camera(mut g, inp)
+    render_world_geometry(mut g, inp)
+    render_entities(mut g, inp)
+    if g.state == 1 {
+        render_hud_game(mut g, inp)
+        render_overlay_ui(mut g, inp)
+    } else {
+        render_state_screens(mut g, inp)
+    }
+}
+
+pub fn frame_impl(mut g: Game, inp: Input) {
+    g.out.clear()
+    let dt: f32 = inp.dt
+    if dt > 0.05 { let _ = dt }
+    g.time += dt
+    if g.state == 0 {
+        handle_state_click(mut g, inp)
+        handle_state_keys(mut g, inp)
+    } else if g.state == 1 {
+        handle_state_click(mut g, inp)
+        handle_state_keys(mut g, inp)
+        if g.state == 1 { update_play(mut g, inp) }
+    } else if g.state == 2 {
+        handle_state_click(mut g, inp)
+        handle_state_keys(mut g, inp)
+    } else if g.state == 3 {
+        handle_state_click(mut g, inp)
+        handle_state_keys(mut g, inp)
+        g.hit_flash = maxf(0.0, g.hit_flash - dt * 1.8)
+    } else if g.state == 4 {
+        update_why(mut g, dt)
+    }
+    render_all(mut g, inp)
+}

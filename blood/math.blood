@@ -1,0 +1,96 @@
+namespace ditd
+
+@derive(Copy, Eq)
+pub struct V3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 {
+    V3 { x: x, y: y, z: z }
+}
+
+pub fn vadd(a: V3, b: V3) -> V3 {
+    V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+pub fn vsub(a: V3, b: V3) -> V3 {
+    V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+pub fn vscale(a: V3, s: f32) -> V3 {
+    V3 { x: a.x * s, y: a.y * s, z: a.z * s }
+}
+
+pub fn vlen2(a: V3) -> f32 {
+    a.x * a.x + a.y * a.y + a.z * a.z
+}
+
+pub fn vlen(a: V3) -> f32 {
+    std.f32.sqrt(vlen2(a))
+}
+
+pub fn vdist2(a: V3, b: V3) -> f32 {
+    vlen2(vsub(a, b))
+}
+
+pub fn vdist(a: V3, b: V3) -> f32 {
+    std.f32.sqrt(vdist2(a, b))
+}
+
+pub fn vnorm(a: V3) -> V3 {
+    let l: f32 = vlen(a)
+    if l < 0.00001 { return v3(0.0, 0.0, 0.0) }
+    vscale(a, 1.0 / l)
+}
+
+pub fn vdot(a: V3, b: V3) -> f32 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+pub fn clampf(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    v
+}
+
+pub fn minf(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+pub fn maxf(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+pub fn absf(v: f32) -> f32 {
+    std.f32.abs(v)
+}
+
+pub fn fract(v: f32) -> f32 {
+    v - std.f32.floor(v)
+}
+
+pub fn signf(v: f32) -> f32 {
+    if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 }
+}
+
+pub fn rng_next(mut s: u64) -> f32 {
+    s = s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    ((s >> 40).to_f32()) / 16777216.0
+}
+
+pub fn rng_range(mut s: u64, lo: f32, hi: f32) -> f32 {
+    let r: f32 = rng_next(mut s)
+    lo + r * (hi - lo)
+}
+
+pub fn rng_int(mut s: u64, n: u32) -> u32 {
+    if n == 0 { return 0 }
+    let r: f32 = rng_next(mut s)
+    std.f32.floor(r * n.to_f32()).to_u32() % n
+}

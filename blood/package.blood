@@ -1,0 +1,6 @@
+Package {
+    name: "ditd"
+    version: "0.1.0"
+    entry: "ditd.main"
+    ffi: Ffi { symbols: ["ditd_new", "ditd_drop", "ditd_frame", "ditd_state", "ditd_ui"] }
+}

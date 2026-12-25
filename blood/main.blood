@@ -1,0 +1,66 @@
+namespace ditd
+
+fn build_frame(state: u64, inp: Input) -> u32 {
+    std.hot.with_box_mut(state) { mut g: Game =>
+        frame_impl(mut g, inp)
+        g.out.len().to_u32()
+    }
+}
+
+fn copy_out(state: u64, mut out: [u8]) -> u32 {
+    let need: u32 = std.hot.with_box(state) { g: Game => g.out.len().to_u32() }
+    if out.len() < need.to_u64() {
+        return 0xFFFFFFFF
+    }
+    std.hot.with_box(state) { g: Game =>
+        for i in 0..need.to_u64() {
+            out[i] = g.out.byte(i)
+        }
+    }
+    need
+}
+
+fn frame(state: u64, inp: Input, mut out: [u8]) -> u32 {
+    let _ = build_frame(state, inp)
+    copy_out(state, mut out)
+}
+
+@export("ditd_new")
+pub fn ditd_new() -> u64 {
+    std.hot.box_new(new_game_state())
+}
+
+@export("ditd_drop")
+pub fn ditd_drop(state: u64) {
+    std.hot.box_drop<Game>(state)
+}
+
+@export("ditd_frame")
+pub fn ditd_frame(state: u64, dt: f32, down: u32, pressed: u32, mdx: f32, mdy: f32, px: f32, py: f32, pdown: u32, ppressed: u32, wheel: f32, mut out: [u8]) -> u32 {
+    let inp: Input = Input {
+        dt: dt
+        time: 0.0
+        down: down
+        pressed: pressed
+        mdx: mdx
+        mdy: mdy
+        px: px
+        py: py
+        pdown: pdown
+        ppressed: ppressed
+        wheel: wheel
+    }
+    frame(state, inp, mut out)
+}
+
+@export("ditd_state")
+pub fn ditd_state(state: u64) -> u32 {
+    std.hot.with_box(state) { g: Game => g.state.to_u32() }
+}
+
+@export("ditd_ui")
+pub fn ditd_ui(state: u64) -> u32 {
+    std.hot.with_box(state) { g: Game => g.ui.to_u32() }
+}
+
+pub fn main() -> u8 { 0 }

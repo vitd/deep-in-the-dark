@@ -1,0 +1,419 @@
+namespace ditd
+
+pub const PSTATE_SWIM: u8 = 0
+pub const PSTATE_DIVE: u8 = 1
+pub const PSTATE_CLIMB: u8 = 2
+pub const PSTATE_WALK: u8 = 3
+
+pub fn input_fwd(down: u32) -> f32 {
+    (if (down & KEY_W) != 0 { 1.0 } else { 0.0 }) - (if (down & KEY_S) != 0 { 1.0 } else { 0.0 })
+}
+
+pub fn input_strafe(down: u32) -> f32 {
+    (if (down & KEY_D) != 0 { 1.0 } else { 0.0 }) - (if (down & KEY_A) != 0 { 1.0 } else { 0.0 })
+}
+
+pub fn look_forward(yaw: f32, pitch: f32) -> V3 {
+    let cp: f32 = std.f32.cos(pitch)
+    V3 {
+        x: -std.f32.sin(yaw) * cp
+        y: std.f32.sin(pitch)
+        z: -std.f32.cos(yaw) * cp
+    }
+}
+
+pub fn look_flat_forward(yaw: f32) -> V3 {
+    V3 { x: -std.f32.sin(yaw), y: 0.0, z: -std.f32.cos(yaw) }
+}
+
+pub fn look_right(yaw: f32) -> V3 {
+    V3 { x: std.f32.cos(yaw), y: 0.0, z: -std.f32.sin(yaw) }
+}
+
+pub fn player_eye(g: Game) -> V3 {
+    V3 { x: g.pos.x, y: g.pos.y + EYE_HEIGHT, z: g.pos.z }
+}
+
+pub fn resolve_axis(mut pos: V3, axis: u8, moved: f32, radius: f32, height: f32, boxes: [Box3], result: u8) -> u8 {
+    let res: u8 = result
+    let minx: f32 = pos.x - radius
+    let maxx: f32 = pos.x + radius
+    let miny: f32 = pos.y
+    let maxy: f32 = pos.y + height
+    let minz: f32 = pos.z - radius
+    let maxz: f32 = pos.z + radius
+    for b in boxes {
+        if minx >= b.maxx || maxx <= b.minx || miny >= b.maxy || maxy <= b.miny || minz >= b.maxz || maxz <= b.minz {
+            continue
+        }
+        if axis == 0 || axis == 1 {
+            let step_up: f32 = b.maxy - pos.y
+            if step_up > 0.0 && step_up <= 0.42 {
+                pos.y = b.maxy
+                miny = pos.y
+                maxy = pos.y + height
+                minx = pos.x - radius
+                maxx = pos.x + radius
+                minz = pos.z - radius
+                maxz = pos.z + radius
+                continue
+            }
+        }
+        if axis == 0 {
+            let pen_neg: f32 = b.minx - maxx
+            let pen_pos: f32 = b.maxx - minx
+            if moved > 0.0 { pos.x += pen_neg }
+            else if moved < 0.0 { pos.x += pen_pos }
+            else if absf(pen_neg) < pen_pos { pos.x += pen_neg } else { pos.x += pen_pos }
+        } else if axis == 1 {
+            let pen_neg: f32 = b.minz - maxz
+            let pen_pos: f32 = b.maxz - minz
+            if moved > 0.0 { pos.z += pen_neg }
+            else if moved < 0.0 { pos.z += pen_pos }
+            else if absf(pen_neg) < pen_pos { pos.z += pen_neg } else { pos.z += pen_pos }
+        } else {
+            if moved <= 0.0 {
+                pos.y = b.maxy
+                res |= 1
+            } else {
+                pos.y = b.miny - height
+                res |= 2
+            }
+        }
+        minx = pos.x - radius
+        maxx = pos.x + radius
+        miny = pos.y
+        maxy = pos.y + height
+        minz = pos.z - radius
+        maxz = pos.z + radius
+    }
+    res
+}
+
+pub fn move_pass(mut pos: V3, delta: V3, radius: f32, height: f32, boxes: [Box3], result: u8) -> u8 {
+    let res: u8 = result
+    pos.x += delta.x
+    res = resolve_axis(mut pos, 0, delta.x, radius, height, boxes, res)
+    pos.z += delta.z
+    res = resolve_axis(mut pos, 1, delta.z, radius, height, boxes, res)
+    pos.y += delta.y
+    res = resolve_axis(mut pos, 2, delta.y, radius, height, boxes, res)
+    res
+}
+
+pub fn resolve_only(mut pos: V3, delta: V3, radius: f32, height: f32, boxes: [Box3], result: u8) -> u8 {
+    let res: u8 = result
+    res = resolve_axis(mut pos, 0, delta.x, radius, height, boxes, res)
+    res = resolve_axis(mut pos, 1, delta.z, radius, height, boxes, res)
+    res = resolve_axis(mut pos, 2, delta.y, radius, height, boxes, res)
+    res
+}
+
+pub fn player_move(mut g: Game, delta: V3) -> u8 {
+    // In Bootsnähe im Boots-Rahmen bewegen, sonst in Weltkoordinaten.
+    // Jede Achse wird in der Reihenfolge x, z, y integriert und aufgelöst.
+    let lp_before: V3 = boat_world_to_local(g, g.pos)
+    let near_boat: bool = absf(lp_before.x) < 8.0 && absf(lp_before.z) < 16.0 && lp_before.y > -5.0 && lp_before.y < 10.0
+    if near_boat {
+        let lp: V3 = lp_before
+        let ld: V3 = boat_rotate_dir_inv(g, delta)
+        let res: u8 = move_pass(mut lp, ld, PLAYER_RADIUS, PLAYER_HEIGHT, g.boat_boxes, 0)
+        let pos: V3 = boat_local_to_world(g, lp)
+        if vdist2(pos, v3(TT_X, TT_BODEN, TT_Z)) < 150.0 * 150.0 {
+            let res2: u8 = resolve_only(mut pos, delta, PLAYER_RADIUS, PLAYER_HEIGHT, g.static_boxes, 0)
+            g.pos = pos
+            return res | res2
+        }
+        g.pos = pos
+        return res
+    }
+    let pos: V3 = g.pos
+    let res: u8 = move_pass(mut pos, delta, PLAYER_RADIUS, PLAYER_HEIGHT, g.static_boxes, 0)
+    let lp: V3 = boat_world_to_local(g, pos)
+    if absf(lp.x) < 8.0 && absf(lp.z) < 16.0 && lp.y > -5.0 && lp.y < 10.0 {
+        let _rb: u8 = resolve_only(mut lp, boat_rotate_dir_inv(g, delta), PLAYER_RADIUS, PLAYER_HEIGHT, g.boat_boxes, 0)
+        g.pos = boat_local_to_world(g, lp)
+        return res
+    }
+    g.pos = pos
+    res
+}
+
+// ---- ladders ----
+
+pub fn ladder_stand_local(which: i32) -> V3 {
+    if which == 0 { v3(-4.42, 0.0, 6.0) } else { v3(0.0, 0.0, 9.72) }
+}
+
+pub fn ladder_face_local(which: i32) -> V3 {
+    if which == 0 { v3(-1.0, 0.0, 0.0) } else { v3(0.0, 0.0, -1.0) }
+}
+
+pub fn ladder_bottom(which: i32) -> f32 {
+    if which == 0 { -1.25 } else { 1.5 }
+}
+
+pub fn ladder_top(which: i32) -> f32 {
+    if which == 0 { 1.5 } else { 4.15 }
+}
+
+pub fn ladder_top_exit_local(which: i32) -> V3 {
+    if which == 0 { v3(-3.2, 1.5, 6.0) } else { v3(0.0, 4.15, 8.5) }
+}
+
+pub fn climb_direction(g: Game) -> f32 {
+    let steep: f32 = absf(g.pitch)
+    if steep <= 0.15 { return 0.0 }
+    let t: f32 = minf(1.0, (steep - 0.15) / 0.4)
+    signf(g.pitch) * (0.4 + 0.6 * t)
+}
+
+pub fn ladder_in_reach(g: Game) -> i32 {
+    let best: i32 = -1
+    let best_dist: f32 = 0.95 * 0.95
+    for which_u in 0..2u64 {
+        let which: i32 = which_u.to_i32()
+        let bottom: f32 = ladder_bottom(which)
+        let top: f32 = ladder_top(which)
+        if g.pos.y < bottom - 0.7 || g.pos.y > top + 0.5 { continue }
+        let stand: V3 = boat_local_to_world(g, ladder_stand_local(which))
+        let dx: f32 = g.pos.x - stand.x
+        let dz: f32 = g.pos.z - stand.z
+        let dist: f32 = dx * dx + dz * dz
+        if dist > best_dist { continue }
+        let at_top: bool = g.pos.y >= top - 0.35
+        let fwd: V3 = look_flat_forward(g.yaw)
+        let face: V3 = boat_rotate_dir(g, ladder_face_local(which))
+        let wants: bool = false
+        if at_top {
+            wants = g.pitch <= -0.15
+        } else {
+            wants = fwd.x * face.x + fwd.z * face.z >= 0.25
+            if which == 0 && g.pstate == PSTATE_SWIM { wants = true }
+        }
+        if !wants { continue }
+        best_dist = dist
+        best = which
+    }
+    best
+}
+
+pub fn start_climb(mut g: Game, which: i32) {
+    g.climb_ladder = which
+    g.climb_released = -1
+    g.climb_released_dir = 0
+    g.pstate = PSTATE_CLIMB
+    g.vel = v3(0.0, 0.0, 0.0)
+    let stand: V3 = boat_local_to_world(g, ladder_stand_local(which))
+    g.pos.x = stand.x
+    g.pos.z = stand.z
+    let bottom: f32 = ladder_bottom(which)
+    let top: f32 = ladder_top(which)
+    g.pos.y = maxf(bottom, minf(g.pos.y, top - 0.2))
+}
+
+pub fn leave_ladder(mut g: Game, which: i32, state: u8, dir: i32) {
+    g.pstate = state
+    g.vel = v3(0.0, 0.0, 0.0)
+    g.climb_ladder = -1
+    g.climb_released = which
+    g.climb_released_dir = dir
+}
+
+pub fn try_grab_ladder(mut g: Game) {
+    let near: i32 = ladder_in_reach(g)
+    if near != g.climb_released {
+        g.climb_released = -1
+    } else if g.climb_released_dir != 0 && signf(climb_direction(g)).to_i32() == -g.climb_released_dir {
+        g.climb_released = -1
+    }
+    if near >= 0 && g.climb_released != near {
+        start_climb(mut g, near)
+    }
+}
+
+pub fn update_climb(mut g: Game, down: u32, dt: f32) {
+    let which: i32 = g.climb_ladder
+    if which < 0 {
+        g.pstate = PSTATE_SWIM
+        return
+    }
+    if (down & KEY_SPACE) != 0 {
+        let next: u8 = if which == 0 { PSTATE_SWIM } else { PSTATE_WALK }
+        leave_ladder(mut g, which, next, 0)
+        return
+    }
+    let stand: V3 = boat_local_to_world(g, ladder_stand_local(which))
+    g.pos.x = stand.x
+    g.pos.z = stand.z
+    let dir: f32 = climb_direction(g)
+    g.climbing_moving = dir != 0.0
+    g.pos.y += dir * CLIMB_SPEED * g.speed_factor * dt
+    let top: f32 = ladder_top(which)
+    let bottom: f32 = ladder_bottom(which)
+    if g.pos.y >= top {
+        g.pos = boat_local_to_world(g, ladder_top_exit_local(which))
+        leave_ladder(mut g, which, PSTATE_WALK, 1)
+    } else if g.pos.y <= bottom {
+        g.pos.y = bottom
+        if dir < 0.0 {
+            let next: u8 = if which == 0 { PSTATE_SWIM } else { PSTATE_WALK }
+            leave_ladder(mut g, which, next, -1)
+        }
+    }
+}
+
+pub fn update_player(mut g: Game, inp: Input) {
+    let dt: f32 = inp.dt
+    g.climbing_moving = false
+    // Mausblick
+    let sens: f32 = 0.0022 * g.settings_sens
+    g.yaw -= inp.mdx * sens
+    g.pitch -= inp.mdy * sens
+    let plimit: f32 = 1.5708 - 0.05
+    g.pitch = clampf(g.pitch, -plimit, plimit)
+
+    if g.pstate == PSTATE_WALK || g.pstate == PSTATE_SWIM {
+        try_grab_ladder(mut g)
+    }
+    if g.pstate == PSTATE_SWIM {
+        let fwd: f32 = input_fwd(inp.down)
+        let strafe: f32 = input_strafe(inp.down)
+        let f: V3 = look_flat_forward(g.yaw)
+        let r: V3 = look_right(g.yaw)
+        let mv: V3 = vadd(vscale(f, fwd), vscale(r, strafe))
+        if vlen2(mv) > 0.0001 {
+            mv = vscale(vnorm(mv), SWIM_SPEED * g.speed_factor)
+        }
+        if (inp.down & KEY_C) != 0 || (fwd > 0.0 && g.pitch < -0.55) {
+            g.pstate = PSTATE_DIVE
+            g.vel = v3(mv.x, -DIVE_SPEED * g.dive_boost, mv.z)
+            g.pos.y -= 0.45
+        } else {
+            let wave: f32 = wave_height(g.pos.x, g.pos.z, g.time)
+            let target_y: f32 = wave + 0.25 - EYE_HEIGHT
+            g.pos.y += (target_y - g.pos.y) * minf(1.0, dt * 8.0)
+            let _ = player_move(mut g, vscale(mv, dt))
+        }
+    } else if g.pstate == PSTATE_DIVE {
+        let fwd: f32 = input_fwd(inp.down)
+        let strafe: f32 = input_strafe(inp.down)
+        let f: V3 = look_forward(g.yaw, g.pitch)
+        let r: V3 = look_right(g.yaw)
+        let desired: V3 = vadd(vscale(f, fwd), vscale(r, strafe))
+        if (inp.down & KEY_SPACE) != 0 { desired.y += 1.0 }
+        if (inp.down & KEY_C) != 0 { desired.y -= 1.0 }
+        if vlen2(desired) > 0.0001 {
+            desired = vscale(vnorm(desired), DIVE_SPEED * g.speed_factor * g.dive_boost)
+        }
+        let blend: f32 = minf(1.0, dt * 6.0)
+        g.vel.x = lerp(g.vel.x, desired.x, blend)
+        g.vel.y = lerp(g.vel.y, desired.y, blend)
+        g.vel.z = lerp(g.vel.z, desired.z, blend)
+        let _ = player_move(mut g, vscale(g.vel, dt))
+        let wave: f32 = wave_height(g.pos.x, g.pos.z, g.time)
+        if (inp.down & KEY_C) == 0 && g.pos.y + EYE_HEIGHT > wave + 0.1 {
+            g.pstate = PSTATE_SWIM
+            g.vel = v3(0.0, 0.0, 0.0)
+        }
+    } else if g.pstate == PSTATE_CLIMB {
+        update_climb(mut g, inp.down, dt)
+    } else if g.pstate == PSTATE_WALK {
+        let fwd: f32 = input_fwd(inp.down)
+        let strafe: f32 = input_strafe(inp.down)
+        let f: V3 = look_flat_forward(g.yaw)
+        let r: V3 = look_right(g.yaw)
+        let mv: V3 = vadd(vscale(f, fwd), vscale(r, strafe))
+        if vlen2(mv) > 0.0001 {
+            mv = vscale(vnorm(mv), WALK_SPEED * g.speed_factor)
+        }
+        if g.grounded && (inp.down & KEY_SPACE) != 0 {
+            g.vel.y = JUMP_SPEED
+            g.grounded = false
+        }
+        g.vel.y -= GRAVITY * dt
+        let delta: V3 = vscale(mv, dt)
+        delta.y = g.vel.y * dt
+        let res: u8 = player_move(mut g, delta)
+        if (res & 1) != 0 {
+            g.vel.y = 0.0
+            g.grounded = true
+        } else {
+            g.grounded = false
+        }
+        if (res & 2) != 0 && g.vel.y > 0.0 { g.vel.y = 0.0 }
+        let wave: f32 = wave_height(g.pos.x, g.pos.z, g.time)
+        if !g.grounded && g.pos.y + 0.4 < wave {
+            if g.vel.y < -6.0 { g.pstate = PSTATE_DIVE } else { g.pstate = PSTATE_SWIM }
+            g.vel = vscale(g.vel, 0.2)
+        }
+    }
+    // Im See halten und über dem Boden
+    let p: V3 = g.pos
+    let _ = clamp_to_lake(mut p, 1.0)
+    let floor: f32 = lake_floor_y(p.x, p.z) + 0.6
+    if p.y < floor { p.y = floor }
+    g.pos = p
+}
+
+pub fn damage_player(mut g: Game, amount: f32, source: u8) {
+    if g.cheat_unendlich { return }
+    g.leben -= amount
+    if g.leben < 0.0 { g.leben = 0.0 }
+    g.hit_flash = 1.0
+    if g.leben <= 0.0 {
+        g.state = 3
+        if source == 0 { g.death_code = 2 } else { g.death_code = source }
+    }
+}
+
+pub fn die_player(mut g: Game, code: u8) {
+    if g.state != 1 { return }
+    g.state = 3
+    g.death_code = code
+}
+
+pub fn update_stats(mut g: Game, inp: Input) {
+    let dt: f32 = inp.dt
+    if g.cheat_unendlich {
+        g.nahrung = 100.0
+        g.luft = 100.0
+        g.leben = 100.0
+        g.pending_food = 0.0
+        g.drown_active = false
+        g.drown_timer = 0.0
+        return
+    }
+    if g.pending_food > 0.0 {
+        let step: f32 = minf(g.pending_food, g.pending_rate * dt)
+        g.pending_food -= step
+        g.nahrung = minf(100.0, g.nahrung + step)
+        if g.pending_food < 0.01 { g.pending_food = 0.0 }
+    }
+    let moving: bool = !g.steering && ((inp.down & (KEY_W | KEY_A | KEY_S | KEY_D)) != 0 || g.climbing_moving)
+    let drain: f32 = if moving { HUNGER_DRAIN } else { 0.0 }
+    g.nahrung = maxf(0.0, g.nahrung - drain * dt)
+    let underwater_breath: bool = g.underwater && !g.bubble_in
+    if underwater_breath {
+        g.luft = maxf(0.0, g.luft - AIR_DRAIN * dt)
+        if g.luft <= 0.0 {
+            g.nahrung = maxf(0.0, g.nahrung - DROWN_FOOD_DRAIN * dt)
+            if !g.drown_active {
+                g.drown_active = true
+                g.drown_timer = DROWN_TIME
+            }
+            g.drown_timer = maxf(0.0, g.drown_timer - dt)
+            if g.drown_timer <= 0.0 {
+                die_player(mut g, 1)
+            }
+        }
+    } else {
+        g.luft = minf(100.0, g.luft + AIR_REGEN * dt)
+        g.drown_active = false
+        g.drown_timer = 0.0
+    }
+    g.speed_factor = if g.nahrung <= 0.0 { 0.5 } else { 1.0 }
+    if g.luft < 25.0 && g.underwater {
+        // no special state, renderer darkens view
+    }
+}

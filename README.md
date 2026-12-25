@@ -4,6 +4,34 @@ Browserbasiertes First-Person-Survival-Spiel mit Retro-Pixel-Look.
 Gestrandet auf einem Boot vor unendlich hohen Klippen: Bring den Motor
 wieder in Gang – oder lade das Funkgerät auf und rufe Hilfe.
 
+## Blood/WASM-Port
+
+Die Seite https://vitd.github.io/deep-in-the-dark/ wird inzwischen aus einem
+**Blood-0.0.23-Port** gebaut und als WebAssembly (`game.wasm`) ausgeliefert.
+Die frühere Three.js-Version bleibt unter
+https://vitd.github.io/deep-in-the-dark/classic/ erreichbar.
+
+- **Quellcode:** `blood/` (Spielzustand, Welt, Boot, Tempel, Kreaturen,
+  Inventar/Crafting/Motor, HUD/Kommandos) plus `blood/web/` (WebGL2-Renderer,
+  GLB-Loader, HUD-Canvas, Audio/Input-Hülle).
+- **Architektur:** Blood besitzt die komplette Spiellogik und schreibt pro Bild
+  einen Binär-Kommandostrom (Kamera, Umgebung, Boxen, GLB-Modelle, HUD, Sounds).
+  Die schmale Browser-Hülle in `blood/web/host.js` führt ihn mit WebGL2 und
+  Canvas 2D aus; Browser-APIs (Pointer Lock, Audio, DOM) sind in WASM nicht
+  direkt verfügbar.
+- **Bauen:** `npm run build` baut zuerst die klassische Vite-Version nach
+  `dist/classic/` und danach das Blood-WASM-Spiel nach `dist/` (Root). Dafür
+  werden `blood` und `wasm-ld` (Paket `lld`) benötigt; `BLOOD_WASM_LD` kann den
+  Pfad zu `wasm-ld` setzen.
+- **Testen:** `blood test`, `blood check`, `blood lint` im Wurzelverzeichnis.
+- **Umfang:** Gameplay-Kern (Schwimmen/Tauchen/Klettern, Boot fahren, Fischen,
+  Hai, Seemonster, Boss, Riese, Stalker, Sunkey/Why-Sequenz, Tiefentempel mit
+  Labyrinth/Fallen/Luftblasen, Inventar, Werkbank, Motor-Reparatur, HUD,
+  Minimap, Tiefenanzeige, Pause/Tod/Cheats) ist portiert. Die 3D-Welt ist im
+  Blood-Port bewusst einfacher aus prozeduralen Boxen und den Original-GLB-
+  Modellen aufgebaut; Intro-Video, Optionen/Laden, Touch-Steuerung und einige
+  Animations-/Audio-Details der Urversion fehlen noch.
+
 ## Starten (Entwicklung)
 
 ```bash

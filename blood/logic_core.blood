@@ -1,0 +1,378 @@
+namespace ditd
+
+pub fn make_slot(id: u8, count: u32) -> Slot {
+    Slot { id: id, count: count }
+}
+
+pub fn inv_add_only(mut g: Game, id: u8) -> bool {
+    if id == ITEM_NONE { return false }
+    for i in 0..g.inv.len() {
+        if g.inv[i].id == id && g.inv[i].count < MAX_STACK {
+            g.inv[i].count += 1
+            return true
+        }
+    }
+    for i in 0..INV_SLOTS.to_u64() {
+        if g.inv[i].id == ITEM_NONE {
+            g.inv[i] = make_slot(id, 1)
+            return true
+        }
+    }
+    false
+}
+
+pub fn hotbar_add(mut g: Game, id: u8) -> bool {
+    if id == ITEM_NONE { return false }
+    for i in 0..g.hotbar.len() {
+        if g.hotbar[i].id == id && g.hotbar[i].count < MAX_STACK {
+            g.hotbar[i].count += 1
+            return true
+        }
+    }
+    for i in 0..HOTBAR_SLOTS.to_u64() {
+        if g.hotbar[i].id == ITEM_NONE {
+            g.hotbar[i] = make_slot(id, 1)
+            return true
+        }
+    }
+    false
+}
+
+pub fn pickup_item(mut g: Game, id: u8) -> bool {
+    if hotbar_add(mut g, id) { return true }
+    inv_add_only(mut g, id)
+}
+
+pub fn inv_consume(mut g: Game, id: u8) -> bool {
+    for i in 0..g.inv.len() {
+        if g.inv[i].id == id && g.inv[i].count > 0 {
+            g.inv[i].count -= 1
+            if g.inv[i].count == 0 { g.inv[i].id = ITEM_NONE }
+            return true
+        }
+    }
+    false
+}
+
+pub fn hotbar_remove_one(mut g: Game, index: u32) {
+    let i: u64 = index.to_u64()
+    if i >= g.hotbar.len() { return }
+    if g.hotbar[i].count > 0 {
+        g.hotbar[i].count -= 1
+        if g.hotbar[i].count == 0 { g.hotbar[i].id = ITEM_NONE }
+    }
+}
+
+pub fn hotbar_take_selected(mut g: Game, max_take: u32) -> u32 {
+    let i: u64 = g.hotbar_sel.to_u64()
+    if i >= g.hotbar.len() { return 0 }
+    let slot: Slot = g.hotbar[i]
+    if slot.id == ITEM_NONE || slot.count == 0 { return 0 }
+    let take: u32 = std.num.min(max_take, slot.count)
+    g.hotbar[i].count -= take
+    if g.hotbar[i].count == 0 { g.hotbar[i].id = ITEM_NONE }
+    take
+}
+
+pub fn eat_amount(id: u8) -> u32 {
+    if id == ITEM_FISCH { return 35 }
+    if id == ITEM_GROSSFISCH { return 70 }
+    if id == ITEM_NAHRUNG { return 25 }
+    0
+}
+
+pub fn eat_food(mut g: Game, plus: u32) {
+    g.pending_food += plus.to_f32()
+    g.pending_rate = g.pending_food / 3.0
+}
+
+pub fn hotbar_use(mut g: Game, index: u32) {
+    if index >= HOTBAR_SLOTS { return }
+    g.hotbar_sel = index
+    let slot: Slot = g.hotbar[index.to_u64()]
+    if slot.id == ITEM_NONE { return }
+    let plus: u32 = eat_amount(slot.id)
+    if plus > 0 {
+        eat_food(mut g, plus)
+        hotbar_remove_one(mut g, index)
+        let msg: str = "${item_name(slot.id)} gegessen (+${plus} Nahrung)"
+        toast(mut g, msg, 2.2)
+        cmd_sound(mut g.out, 1, 0.7)
+    }
+}
+
+pub fn toast(mut g: Game, text: str, dur: f32) {
+    g.toasts.push(Toast { text: text.clone(), time: dur })
+    if g.toasts.len() > 8 {
+        let drop: u64 = g.toasts.len() - 8
+        g.toasts.truncate(drop)
+    }
+}
+
+pub fn update_toasts(mut g: Game, dt: f32) {
+    let keep: Vec<Toast> = []
+    for t in g.toasts {
+        if t.time - dt > 0.0 {
+            keep.push(Toast { text: t.text.clone(), time: t.time - dt })
+        }
+    }
+    g.toasts.clear()
+    g.toasts = keep
+}
+
+// ---- Motor ----
+
+pub fn motor_needs(id: u8) -> bool {
+    id == ITEM_EISEN || id == ITEM_GOLD || id == ITEM_NYZERIN || id == ITEM_GLYZERIN
+}
+
+pub fn motor_remaining(g: Game, id: u8) -> f32 {
+    if id == ITEM_EISEN { return maxf(0.0, MOTOR_EISEN - g.motor_eisen) }
+    if id == ITEM_GOLD { return maxf(0.0, MOTOR_GOLD - g.motor_gold) }
+    if id == ITEM_NYZERIN { return maxf(0.0, MOTOR_NYZ - g.motor_nyz) }
+    if id == ITEM_GLYZERIN { return maxf(0.0, MOTOR_GLY - g.motor_gly) }
+    0.0
+}
+
+pub fn motor_fuel_remaining(g: Game) -> f32 {
+    maxf(0.0, MOTOR_FUEL - g.motor_fuel)
+}
+
+pub fn motor_complete(g: Game) -> bool {
+    motor_remaining(g, ITEM_EISEN) <= 0.0 &&
+    motor_remaining(g, ITEM_GOLD) <= 0.0 &&
+    motor_remaining(g, ITEM_NYZERIN) <= 0.0 &&
+    motor_remaining(g, ITEM_GLYZERIN) <= 0.0 &&
+    motor_fuel_remaining(g) <= 0.0
+}
+
+pub fn motor_apply(mut g: Game, id: u8, count: u32) -> u32 {
+    let rem: f32 = motor_remaining(g, id)
+    if rem <= 0.0 { return 0 }
+    let take: f32 = count.to_f32()
+    if take > rem { take = rem }
+    if id == ITEM_EISEN { g.motor_eisen += take }
+    if id == ITEM_GOLD { g.motor_gold += take }
+    if id == ITEM_NYZERIN { g.motor_nyz += take }
+    if id == ITEM_GLYZERIN { g.motor_gly += take }
+    take.to_u32()
+}
+
+pub fn finish_motor(mut g: Game) {
+    if g.motor_running { return }
+    g.motor_running = true
+    g.bridge_unlocked = true
+    toast(mut g, "Der Motor brummt! Die Brücke ist jetzt zugänglich.", 3.5)
+    cmd_sound(mut g.out, 8, 0.8)
+    // Wer gerade am Motor steht: nichts weiter
+}
+
+pub fn apply_to_motor(mut g: Game) {
+    if motor_complete(g) { return }
+    let did: bool = false
+    let fuel: f32 = minf(g.treibstoff, motor_fuel_remaining(g))
+    if fuel > 0.0 {
+        g.motor_fuel += fuel
+        g.treibstoff -= fuel
+        toast(mut g, "+${fuel.to_u32()} L Treibstoff eingefüllt", 2.2)
+        did = true
+    }
+    let idx: u64 = g.hotbar_sel.to_u64()
+    if idx < g.hotbar.len() {
+        let id: u8 = g.hotbar[idx].id
+        if id != ITEM_NONE && motor_needs(id) && motor_remaining(g, id) > 0.0 {
+            let want: u32 = std.f32.ceil(motor_remaining(g, id)).to_u32()
+            let taken: u32 = hotbar_take_selected(mut g, want)
+            if taken > 0 {
+                let applied: u32 = motor_apply(mut g, id, taken)
+                toast(mut g, "${applied}x ${item_name(id)} verbaut", 2.2)
+                did = true
+            }
+        }
+    }
+    if !did {
+        toast(mut g, "Benötigtes Material in der Hotbar auswählen", 2.2)
+    }
+    if motor_complete(g) {
+        finish_motor(mut g)
+    }
+}
+
+// ---- Steuer / Boot ----
+
+pub fn helm_local() -> V3 {
+    v3(0.0, 4.15, -8.5)
+}
+
+pub fn toggle_steering(mut g: Game) {
+    if !g.steering {
+        if !motor_complete(g) || !g.motor_running { return }
+        g.steering = true
+        g.pstate = PSTATE_WALK
+        g.vel = v3(0.0, 0.0, 0.0)
+        g.yaw = g.boat_yaw
+        g.pitch = -0.45
+        g.pos = boat_local_to_world(g, helm_local())
+    } else {
+        g.steering = false
+        g.boat_throttle = 0.0
+        g.boat_speed = 0.0
+        g.pitch = 0.0
+        g.pos = boat_local_to_world(g, helm_local())
+    }
+}
+
+pub fn update_boat(mut g: Game, inp: Input) {
+    if !g.steering { return }
+    let dt: f32 = inp.dt
+    if (inp.down & KEY_W) != 0 { g.boat_throttle = minf(1.0, g.boat_throttle + BOAT_LEVER_RATE * dt) }
+    if (inp.down & KEY_S) != 0 { g.boat_throttle = maxf(-1.0, g.boat_throttle - BOAT_LEVER_RATE * dt) }
+    if (inp.down & KEY_A) != 0 {
+        g.boat_wheel = minf(1.0, g.boat_wheel + BOAT_WHEEL_RATE * dt)
+    } else if (inp.down & KEY_D) != 0 {
+        g.boat_wheel = maxf(-1.0, g.boat_wheel - BOAT_WHEEL_RATE * dt)
+    } else if g.boat_wheel != 0.0 {
+        let back: f32 = BOAT_WHEEL_RETURN * dt
+        if absf(g.boat_wheel) <= back { g.boat_wheel = 0.0 }
+        else { g.boat_wheel -= signf(g.boat_wheel) * back }
+    }
+    let target: f32 = g.boat_throttle * (if g.boat_throttle >= 0.0 { BOAT_MAX_SPEED } else { BOAT_REV_SPEED })
+    g.boat_speed += (target - g.boat_speed) * minf(1.0, dt * BOAT_ACCEL)
+    let d_yaw: f32 = g.boat_wheel * BOAT_TURN_RATE * (g.boat_speed / BOAT_MAX_SPEED) * dt
+    g.boat_yaw += d_yaw
+    g.boat_offset.x += -std.f32.sin(g.boat_yaw) * g.boat_speed * dt
+    g.boat_offset.z += -std.f32.cos(g.boat_yaw) * g.boat_speed * dt
+    let pcheck: V3 = V3 { x: g.boat_center.x + g.boat_offset.x, y: 0.0, z: g.boat_center.z + g.boat_offset.z }
+    if clamp_to_lake(mut pcheck, BOAT_SHORE_MARGIN) {
+        g.boat_offset.x = pcheck.x - g.boat_center.x
+        g.boat_offset.z = pcheck.z - g.boat_center.z
+        g.boat_speed = 0.0
+    }
+    // Spieler bleibt am Steuerstand
+    g.pos = boat_local_to_world(g, helm_local())
+    g.vel = v3(0.0, 0.0, 0.0)
+    g.pstate = PSTATE_WALK
+}
+
+// ---- crafting ----
+
+pub fn craft_current_result(g: Game) -> u8 {
+    let eisen: u32 = 0
+    let holz: u32 = 0
+    let other: bool = false
+    for c in g.craft_cells {
+        if c.id == ITEM_NONE || c.count == 0 { continue }
+        if c.id == ITEM_EISEN { eisen += c.count }
+        else if c.id == ITEM_HOLZPLANKE { holz += c.count }
+        else { other = true }
+    }
+    if !other && eisen == 3 && holz == 2 { return ITEM_HAMMER }
+    ITEM_NONE
+}
+
+pub fn craft_place(mut g: Game, id: u8) {
+    if g.craft_result != ITEM_NONE && g.craft_result != ITEM_HAMMER {
+        // Ergebnisanzeige zurücksetzen
+        g.craft_result = ITEM_NONE
+    }
+    if id == ITEM_FASS {
+        let empty: bool = true
+        for c in g.craft_cells {
+            if c.id != ITEM_NONE && c.count > 0 { empty = false }
+        }
+        if !empty {
+            toast(mut g, "Zum Zerlegen muss das Feld leer sein", 2.2)
+            return
+        }
+        if !inv_consume(mut g, ITEM_FASS) { return }
+        // Ausbeute: 4 Planken, 4 Eisen + Zufallsinhalt
+        g.craft_cells[0] = make_slot(ITEM_HOLZPLANKE, 4)
+        g.craft_cells[1] = make_slot(ITEM_EISEN, 4)
+        let roll: u32 = rng_int(mut g.rng, 6)
+        let lid: u8 = ITEM_NYZERIN
+        let lmax: u32 = 3
+        if roll == 1 { lid = ITEM_GLYZERIN; lmax = 3 }
+        if roll == 2 { lid = ITEM_GOLD; lmax = 3 }
+        if roll == 3 { lid = ITEM_STEIN; lmax = 5 }
+        if roll == 4 { lid = ITEM_NAHRUNG; lmax = 6 }
+        if roll == 5 { lid = ITEM_PLASTIK; lmax = 11 }
+        let amount: u32 = 1 + rng_int(mut g.rng, lmax + 1)
+        g.craft_cells[2] = make_slot(lid, amount)
+        g.craft_result = ITEM_FASS
+        toast(mut g, "Fass zerlegt!", 2.2)
+        cmd_sound(mut g.out, 2, 0.7)
+        return
+    }
+    let placed: bool = false
+    for i in 0..g.craft_cells.len() {
+        if g.craft_cells[i].id == id && g.craft_cells[i].count < MAX_STACK {
+            g.craft_cells[i].count += 1
+            placed = true
+            break
+        }
+    }
+    if !placed {
+        let free: i64 = -1
+        for i in 0..g.craft_cells.len() {
+            if g.craft_cells[i].id == ITEM_NONE || g.craft_cells[i].count == 0 {
+                free = i.to_i64()
+                break
+            }
+        }
+        if free < 0 { return }
+        g.craft_cells[free.to_u64()] = make_slot(id, 1)
+    }
+    let consumed: bool = inv_consume(mut g, id)
+    if !consumed {
+        // Rückgängig machen, falls nichts im Inventar war: nichts passiert
+        if placed {
+            // vereinfacht: nichts tun (sollte nicht vorkommen, da Item aus Inventar kam)
+        }
+    }
+}
+
+pub fn craft_take_back(mut g: Game, idx: u64) {
+    if idx >= g.craft_cells.len() { return }
+    let c: Slot = g.craft_cells[idx]
+    if c.id == ITEM_NONE { return }
+    let left: u32 = c.count
+    while left > 0 {
+        if inv_add_only(mut g, c.id) {
+            left -= 1
+        } else {
+            toast(mut g, "Inventar voll!", 2.0)
+            break
+        }
+    }
+    if left == 0 { g.craft_cells[idx] = make_slot(ITEM_NONE, 0) }
+    else { g.craft_cells[idx] = make_slot(c.id, left) }
+}
+
+pub fn craft_try_craft(mut g: Game) {
+    let res: u8 = craft_current_result(g)
+    if res == ITEM_NONE { return }
+    if !inv_add_only(mut g, res) {
+        toast(mut g, "Inventar voll!", 2.0)
+        return
+    }
+    for i in 0..g.craft_cells.len() { g.craft_cells[i] = make_slot(ITEM_NONE, 0) }
+    g.craft_result = ITEM_NONE
+    toast(mut g, "${item_name(res)} hergestellt!", 2.2)
+    cmd_sound(mut g.out, 2, 0.8)
+}
+
+pub fn close_crafting(mut g: Game) {
+    for i in 0..g.craft_cells.len() {
+        let c: Slot = g.craft_cells[i]
+        if c.id != ITEM_NONE && c.count > 0 {
+            let left: u32 = c.count
+            while left > 0 {
+                if inv_add_only(mut g, c.id) { left -= 1 } else { break }
+            }
+            // Reste bleiben im Slot, werden aber beim erneuten Öffnen sichtbar
+            g.craft_cells[i] = make_slot(c.id, left)
+        }
+    }
+    g.craft_result = ITEM_NONE
+    g.ui = 0
+}

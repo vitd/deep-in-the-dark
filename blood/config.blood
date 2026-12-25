@@ -1,0 +1,178 @@
+namespace ditd
+
+// Item IDs
+pub const ITEM_NONE: u8 = 0
+pub const ITEM_HOLZPLANKE: u8 = 1
+pub const ITEM_EISEN: u8 = 2
+pub const ITEM_FISCH: u8 = 3
+pub const ITEM_GROSSFISCH: u8 = 4
+pub const ITEM_GOLD: u8 = 5
+pub const ITEM_FASS: u8 = 6
+pub const ITEM_HAMMER: u8 = 7
+pub const ITEM_NYZERIN: u8 = 8
+pub const ITEM_GLYZERIN: u8 = 9
+pub const ITEM_STEIN: u8 = 10
+pub const ITEM_NAHRUNG: u8 = 11
+pub const ITEM_PLASTIK: u8 = 12
+pub const ITEM_TELEFON: u8 = 13
+
+// Model IDs known by the JS host
+pub const MODEL_FISH: u16 = 1
+pub const MODEL_FISH_BIG: u16 = 2
+pub const MODEL_SHARK: u16 = 3
+pub const MODEL_BARREL: u16 = 4
+pub const MODEL_BARREL_FUEL: u16 = 5
+pub const MODEL_IRON: u16 = 6
+pub const MODEL_GOLD: u16 = 7
+pub const MODEL_MOTOR: u16 = 8
+pub const MODEL_MOTOR_RUNNING: u16 = 9
+pub const MODEL_TELEPHONE: u16 = 10
+pub const MODEL_SEAMONSTER: u16 = 13
+pub const MODEL_BOSS: u16 = 14
+pub const MODEL_GIANT: u16 = 15
+pub const MODEL_STALKER: u16 = 16
+pub const MODEL_SUNKEY: u16 = 17
+pub const MODEL_GLYZERINE: u16 = 19
+pub const MODEL_NYZERINE: u16 = 20
+
+// World
+pub const LAKE_CX: f32 = 945.0
+pub const LAKE_CZ: f32 = 0.0
+pub const LAKE_RADIUS: f32 = 1000.0
+pub const LAKE_SHELF: f32 = 150.0
+pub const LAKE_DEPTH: f32 = 100.0
+pub const SEA_LEVEL: f32 = 0.0
+pub const SEABED_Y: f32 = -12.0
+pub const BOAT_X: f32 = -28.0
+pub const BOAT_Y: f32 = 0.0
+pub const BOAT_Z: f32 = 0.0
+pub const SPAWN_X: f32 = -38.0
+pub const SPAWN_Z: f32 = 6.0
+
+// Temple
+pub const TT_X: f32 = 460.0
+pub const TT_Z: f32 = 450.0
+pub const TT_BODEN: f32 = -31.5
+pub const TT_N: i32 = 15
+pub const TT_CELL: f32 = 4.0
+pub const TT_WALL: f32 = 0.8
+pub const TT_HEIGHT: f32 = 5.0
+pub const TT_HALF: f32 = 30.0
+
+// Player
+pub const PLAYER_RADIUS: f32 = 0.35
+pub const PLAYER_HEIGHT: f32 = 1.7
+pub const EYE_HEIGHT: f32 = 1.55
+pub const WALK_SPEED: f32 = 4.2
+pub const SWIM_SPEED: f32 = 3.0
+pub const DIVE_SPEED: f32 = 2.7
+pub const CLIMB_SPEED: f32 = 1.9
+pub const GRAVITY: f32 = 18.0
+pub const JUMP_SPEED: f32 = 5.5
+
+// Boat / driving
+pub const BOAT_DECK_Y: f32 = 1.5
+pub const BOAT_ROOF_Y: f32 = 4.15
+pub const BOAT_MAX_SPEED: f32 = 6.0
+pub const BOAT_REV_SPEED: f32 = 2.2
+pub const BOAT_ACCEL: f32 = 0.8
+pub const BOAT_TURN_RATE: f32 = 0.55
+pub const BOAT_LEVER_RATE: f32 = 1.2
+pub const BOAT_WHEEL_RATE: f32 = 1.5
+pub const BOAT_WHEEL_RETURN: f32 = 2.2
+pub const BOAT_SHORE_MARGIN: f32 = 20.0
+
+// Stats
+pub const HUNGER_DRAIN: f32 = 0.1
+pub const AIR_DRAIN: f32 = 3.0
+pub const AIR_REGEN: f32 = 12.5
+pub const DROWN_FOOD_DRAIN: f32 = 5.0
+pub const DROWN_TIME: f32 = 10.0
+
+// Motor repair
+pub const MOTOR_EISEN: f32 = 50.0
+pub const MOTOR_GOLD: f32 = 50.0
+pub const MOTOR_NYZ: f32 = 20.0
+pub const MOTOR_GLY: f32 = 20.0
+pub const MOTOR_FUEL: f32 = 100.0
+
+// Inventory
+pub const INV_SLOTS: u32 = 12
+pub const HOTBAR_SLOTS: u32 = 6
+pub const MAX_STACK: u32 = 16
+
+// Fish / shark
+pub const FISH_MIN_Y: f32 = -10.5
+pub const FISH_MAX_Y: f32 = -1.6
+pub const SHARK_SIZE: f32 = 3.2
+pub const SHARK_SPEED: f32 = 3.4
+pub const SHARK_PATROL: f32 = 1.1
+pub const SHARK_AGGRO: f32 = 15.0
+pub const SHARK_BITE: f32 = 1.8
+pub const SHARK_SWING: f32 = 3.0
+pub const SHARK_DAMAGE: f32 = 30.0
+
+// Temple / creatures
+pub const TEMPLE_GOLD_X: f32 = 460.0
+pub const TEMPLE_GOLD_Z: f32 = 450.0
+
+// Input bit masks
+pub const KEY_W: u32 = 1 << 0
+pub const KEY_A: u32 = 1 << 1
+pub const KEY_S: u32 = 1 << 2
+pub const KEY_D: u32 = 1 << 3
+pub const KEY_C: u32 = 1 << 4
+pub const KEY_SPACE: u32 = 1 << 5
+pub const KEY_E: u32 = 1 << 6
+pub const KEY_TAB: u32 = 1 << 7
+pub const KEY_ESC: u32 = 1 << 8
+pub const KEY_SHIFT: u32 = 1 << 9
+pub const KEY_L: u32 = 1 << 10
+pub const KEY_1: u32 = 1 << 11
+pub const KEY_2: u32 = 1 << 12
+pub const KEY_3: u32 = 1 << 13
+pub const KEY_4: u32 = 1 << 14
+pub const KEY_5: u32 = 1 << 15
+pub const KEY_6: u32 = 1 << 16
+pub const KEY_ENTER: u32 = 1 << 17
+pub const KEY_F: u32 = 1 << 18
+pub const KEY_Q: u32 = 1 << 19
+pub const KEY_I: u32 = 1 << 20
+pub const KEY_M: u32 = 1 << 21
+
+// Colours 0xRRGGBBAA
+pub const COL_SKY: u32 = 0x9fb8c8ff
+pub const COL_DEEP: u32 = 0x0b3644ff
+pub const COL_SAND: u32 = 0xae9c74ff
+pub const COL_STONE: u32 = 0x3b464dff
+pub const COL_STONE_LIGHT: u32 = 0x59676fff
+pub const COL_TEMPLE: u32 = 0x593f31ff
+pub const COL_TEMPLE_LIGHT: u32 = 0x7a5a43ff
+pub const COL_WOOD: u32 = 0x7a5c40ff
+pub const COL_WOOD_DARK: u32 = 0x5a3e2aff
+pub const COL_DECK: u32 = 0xb0a890ff
+pub const COL_HULL: u32 = 0xdfe6dfff
+pub const COL_METAL: u32 = 0x4a545cff
+pub const COL_RED: u32 = 0x7a2a20ff
+pub const COL_GOLD: u32 = 0xd9b24aff
+pub const COL_IRON: u32 = 0x3e4448ff
+pub const COL_PLANK: u32 = 0xa78a5fff
+pub const COL_FISH: u32 = 0x6a8ea0ff
+pub const COL_FISH_BIG: u32 = 0x8a9a6aff
+pub const COL_SHARK: u32 = 0x5a6a74ff
+pub const COL_MONSTER: u32 = 0x2a4a3aff
+pub const COL_BOSS: u32 = 0x3a2a2aff
+pub const COL_GIANT: u32 = 0x5e6b5aff
+pub const COL_STALKER: u32 = 0x16181aff
+pub const COL_SUNKEY: u32 = 0x9a6ad0ff
+pub const COL_GLOW: u32 = 0xffb040ff
+pub const COL_BUBBLE: u32 = 0xbce8f0cc
+pub const COL_WHITE: u32 = 0xffffffff
+pub const COL_BLACK: u32 = 0x000000ff
+pub const COL_UI_BG: u32 = 0x0b1a22dd
+pub const COL_UI_BORDER: u32 = 0x9fb8c8ff
+pub const COL_UI_TEXT: u32 = 0xe8f0f2ff
+pub const COL_UI_DIM: u32 = 0x8fa6b0ff
+pub const COL_HEALTH: u32 = 0xc8452fff
+pub const COL_FOOD: u32 = 0xd9a441ff
+pub const COL_AIR: u32 = 0x4fa8c4ff

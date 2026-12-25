@@ -1,5 +1,6 @@
 # Baut das Spiel und deployt es zu GitHub Pages:
-# https://vitd.github.io/deep-in-the-dark/
+# https://vitd.github.io/deep-in-the-dark/  (Blood/WASM-Port)
+# https://vitd.github.io/deep-in-the-dark/classic/  (alte Three.js-Version)
 # Läuft bei jedem Push auf main sowie auf claude/**-Arbeitsbranches,
 # damit immer der neueste Stand online ist.
 
@@ -30,6 +31,18 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: lld für WebAssembly installieren
+        run: sudo apt-get update && sudo apt-get install -y lld
+      - name: Blood 0.0.23 installieren
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/blood-install
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz" -o /tmp/blood-0.0.23-linux-x86_64.tar.gz
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.23/SHA256SUMS.txt" -o /tmp/SHA256SUMS.txt
+          (cd /tmp && grep '  blood-0.0.23-linux-x86_64.tar.gz$' SHA256SUMS.txt | sha256sum -c -)
+          tar -xzf /tmp/blood-0.0.23-linux-x86_64.tar.gz -C /tmp/blood-install
+          echo "/tmp/blood-install" >> "$GITHUB_PATH"
+      - run: blood --version
       - run: npm ci
       - run: npm run build
       - uses: actions/configure-pages@v5

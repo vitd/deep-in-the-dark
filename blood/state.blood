@@ -1,0 +1,250 @@
+namespace ditd
+
+@derive(Copy)
+pub struct Slot {
+    pub id: u8
+    pub count: u32
+}
+
+pub struct Toast {
+    pub text: str
+    pub time: f32
+}
+
+@derive(Copy)
+pub struct Fish {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub heading: f32
+    pub speed: f32
+    pub turn_timer: f32
+    pub vert_phase: f32
+    pub dying: f32
+    pub alive: bool
+}
+
+@derive(Copy)
+pub struct Shark {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub heading: f32
+    pub state: u8
+    pub cooldown: f32
+    pub turn_timer: f32
+    pub retreat_x: f32
+    pub retreat_z: f32
+}
+
+@derive(Copy)
+pub struct Resource {
+    pub item: u8
+    pub model: u16
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub yaw: f32
+    pub phase: f32
+    pub size: f32
+    pub on_boat: bool
+    pub floats: bool
+    pub fuel_barrel: bool
+    pub alive: bool
+}
+
+@derive(Copy)
+pub struct Trap {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub kind: u8
+    pub axis: u8
+    pub phase: f32
+}
+
+@derive(Copy)
+pub struct Monster {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub yaw: f32
+    pub state: u8
+    pub cooldown: f32
+    pub dormant: bool
+    pub retreat_x: f32
+    pub retreat_z: f32
+}
+
+@derive(Copy)
+pub struct Boss {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub yaw: f32
+    pub state: u8
+    pub cooldown: f32
+    pub active: bool
+    pub dormant: bool
+}
+
+@derive(Copy)
+pub struct Giant {
+    pub x: f32
+    pub z: f32
+    pub yaw: f32
+    pub state: u8
+    pub timer: f32
+    pub cooldown: f32
+}
+
+@derive(Copy)
+pub struct Stalker {
+    pub visible: bool
+    pub mode: u8
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub timer: f32
+    pub look_timer: f32
+    pub pause: f32
+    pub blocked: bool
+}
+
+@derive(Copy)
+pub struct Sunkey {
+    pub has: bool
+    pub visible: bool
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub timer: f32
+    pub look_timer: f32
+    pub pause: f32
+    pub blocked: bool
+}
+
+pub struct Game {
+    pub state: u8
+    pub time: f32
+    pub rng: u64
+    pub out: std.bytes.Bytes
+
+    // UI
+    pub ui: u8
+    pub cheat_unendlich: bool
+    pub cheat_debug: bool
+    pub cheat_labkarte: bool
+    pub settings_volume: f32
+    pub settings_sens: f32
+    pub click_guard: u32
+
+    // player
+    pub pos: V3
+    pub vel: V3
+    pub pstate: u8
+    pub yaw: f32
+    pub pitch: f32
+    pub grounded: bool
+    pub climb_ladder: i32
+    pub climb_released: i32
+    pub climb_released_dir: i32
+    pub dive_boost: f32
+    pub speed_factor: f32
+    pub climbing_moving: bool
+    pub in_water: bool
+    pub underwater: bool
+
+    // stats
+    pub nahrung: f32
+    pub luft: f32
+    pub leben: f32
+    pub treibstoff: f32
+    pub pending_food: f32
+    pub pending_rate: f32
+    pub drown_active: bool
+    pub drown_timer: f32
+    pub hit_flash: f32
+    pub death_code: u8
+
+    // boat
+    pub boat_center: V3
+    pub boat_offset: V3
+    pub boat_yaw: f32
+    pub boat_throttle: f32
+    pub boat_wheel: f32
+    pub boat_speed: f32
+    pub steering: bool
+    pub motor_running: bool
+    pub motor_eisen: f32
+    pub motor_gold: f32
+    pub motor_nyz: f32
+    pub motor_gly: f32
+    pub motor_fuel: f32
+    pub bridge_unlocked: bool
+    pub sinking: bool
+    pub sunk: bool
+    pub monster_hits: u32
+
+    // inventory
+    pub inv: Vec<Slot>
+    pub hotbar: Vec<Slot>
+    pub hotbar_sel: u32
+    pub craft_cells: Vec<Slot>
+    pub craft_result: u8
+
+    // world
+    pub boat_boxes: Vec<Box3>
+    pub boat_parts: Vec<BoatPart>
+    pub static_boxes: Vec<Box3>
+    pub world_boxes: Vec<WorldBox>
+    pub bubble_positions: Vec<V3>
+    pub traps: Vec<Trap>
+    pub maze_open_o: Vec<u8>
+    pub maze_open_s: Vec<u8>
+    pub fish: Vec<Fish>
+    pub fish_respawn: Vec<f32>
+    pub big_fish: Vec<Fish>
+    pub big_respawn: Vec<f32>
+    pub sharks: Vec<Shark>
+    pub resources: Vec<Resource>
+
+    // special creatures
+    pub monster: Monster
+    pub boss: Boss
+    pub giant: Giant
+    pub stalker: Stalker
+    pub sunkey: Sunkey
+
+    // interaction / feedback
+    pub prompt: str
+    pub prompt_kind: u8
+    pub interact_kind: u8
+    pub interact_idx: i32
+    pub toasts: Vec<Toast>
+    pub stoerung: f32
+    pub shake: f32
+    pub why_timer: f32
+    pub why_stage: u32
+    pub parade_timer: f32
+    pub jump_timer: f32
+    pub jump_kind: u8
+    pub bubble_in: bool
+    pub near_gold_found: u32
+    pub trap_protect: f32
+}
+
+@derive(Copy)
+pub struct Input {
+    pub dt: f32
+    pub time: f32
+    pub down: u32
+    pub pressed: u32
+    pub mdx: f32
+    pub mdy: f32
+    pub px: f32
+    pub py: f32
+    pub pdown: u32
+    pub ppressed: u32
+    pub wheel: f32
+}

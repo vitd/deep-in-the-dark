@@ -1,0 +1,33 @@
+namespace ditd
+
+test "lake floor near spawn is shallow shelf" {
+    let y: f32 = lake_floor_y(SPAWN_X, SPAWN_Z)
+    assert y <= -6.0
+    assert y >= -13.0
+}
+
+test "lake floor falls toward the center" {
+    let edge: f32 = lake_floor_y(SPAWN_X, SPAWN_Z)
+    let center: f32 = lake_floor_y(LAKE_CX, LAKE_CZ)
+    assert center < edge
+    assert center < -80.0
+}
+
+test "clamp keeps points inside the lake" {
+    let p: V3 = v3(LAKE_CX + LAKE_RADIUS + 50.0, 0.0, 0.0)
+    let clamped: bool = clamp_to_lake(mut p, 10.0)
+    assert clamped
+    assert p.x <= LAKE_CX + LAKE_RADIUS - 9.9
+}
+
+test "waves stay in a calm range" {
+    let h: f32 = wave_height(123.0, -45.0, 7.5)
+    assert h > -0.35
+    assert h < 0.35
+}
+
+test "item names and short labels exist" {
+    assert item_name(ITEM_FISCH) == "Fisch"
+    assert item_short(ITEM_GROSSFISCH) == "GF"
+    assert eat_amount(ITEM_GROSSFISCH) == 70
+}

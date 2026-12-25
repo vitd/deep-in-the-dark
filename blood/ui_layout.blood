@@ -1,0 +1,47 @@
+namespace ditd
+
+pub fn hit_rect(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32) -> bool {
+    px >= x && px <= x + w && py >= y && py <= y + h
+}
+
+pub fn inv_slot_rect(i: u32) -> (f32, f32, f32, f32) {
+    let col: u32 = i % 6
+    let row: u32 = i / 6
+    let x: f32 = 222.0 + col.to_f32() * 86.0
+    let y: f32 = 122.0 + row.to_f32() * 86.0
+    (x, y, 76.0, 76.0)
+}
+
+pub fn hotbar_slot_rect(i: u32) -> (f32, f32, f32, f32) {
+    let x: f32 = 222.0 + i.to_f32() * 86.0
+    (x, 338.0, 76.0, 76.0)
+}
+
+pub fn craft_cell_rect(i: u32) -> (f32, f32, f32, f32) {
+    let col: u32 = i % 3
+    let row: u32 = i / 3
+    let x: f32 = 200.0 + col.to_f32() * 84.0
+    let y: f32 = 106.0 + row.to_f32() * 84.0
+    (x, y, 72.0, 72.0)
+}
+
+pub fn craft_result_rect() -> (f32, f32, f32, f32) {
+    (520.0, 190.0, 80.0, 80.0)
+}
+
+pub fn craft_inv_rect(i: u32) -> (f32, f32, f32, f32) {
+    let col: u32 = i % 6
+    let row: u32 = i / 6
+    let x: f32 = 190.0 + col.to_f32() * 86.0
+    let y: f32 = 342.0 + row.to_f32() * 82.0
+    (x, y, 72.0, 72.0)
+}
+
+pub fn cheat_row_rect(i: u32) -> (f32, f32, f32, f32) {
+    (280.0, 104.0 + i.to_f32() * 26.0, 400.0, 24.0)
+}
+
+pub fn menu_button_rect(which: u32) -> (f32, f32, f32, f32) {
+    let y: f32 = 280.0 + which.to_f32() * 58.0
+    (370.0, y, 220.0, 44.0)
+}

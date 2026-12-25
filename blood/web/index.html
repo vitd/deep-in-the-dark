@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Deep in the Dark – Blood/WASM</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b3644; }
+    #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+    #hud { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+    #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #e8f0f2; font: 18px monospace; background: #08141cf4; z-index: 10; text-align: center; padding: 24px; }
+    #status.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <canvas id="hud"></canvas>
+  <div id="status">Lade Blood/WASM-Spiel …</div>
+  <script type="module" src="./host.js"></script>
+</body>
+</html>

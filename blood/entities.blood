@@ -1,0 +1,912 @@
+namespace ditd
+
+// ---- resource helpers ----
+
+pub fn resource_world_pos(g: Game, r: Resource) -> V3 {
+    if r.on_boat { return boat_local_to_world(g, v3(r.x, r.y, r.z)) }
+    let y: f32 = r.y
+    if r.floats { y = wave_height(r.x, r.z, g.time) + 0.04 }
+    v3(r.x, y, r.z)
+}
+
+pub fn add_resource(mut g: Game, item: u8, model: u16, x: f32, y: f32, z: f32, yaw: f32, phase: f32, size: f32, on_boat: bool, floats: bool, fuel_barrel: bool) {
+    g.resources.push(Resource {
+        item: item
+        model: model
+        x: x
+        y: y
+        z: z
+        yaw: yaw
+        phase: phase
+        size: size
+        on_boat: on_boat
+        floats: floats
+        fuel_barrel: fuel_barrel
+        alive: true
+    })
+}
+
+pub fn spawn_resources(mut g: Game) {
+    // Holzplanken treiben auf den Wellen
+    let planks: Vec<(f32, f32)> = [(-35.0, 3.0), (-33.0, 9.0), (-38.0, 12.0), (-31.0, -4.0), (-40.0, 2.0), (-36.0, 16.0)]
+    let idx: u32 = 0
+    for s in planks {
+        add_resource(mut g, ITEM_HOLZPLANKE, 0, s.0, 0.0, s.1, idx.to_f32() * 1.3, idx.to_f32() * 0.9, 0.8, false, true, false)
+        idx += 1
+    }
+    let irons: Vec<(f32, f32)> = [(-50.0, -6.0), (-47.0, 3.0), (-51.0, 11.0), (-45.0, -14.0), (-49.0, 18.0)]
+    idx = 0
+    for s in irons {
+        let y: f32 = lake_floor_y(s.0, s.1) + 0.25
+        add_resource(mut g, ITEM_EISEN, MODEL_IRON, s.0, y, s.1, idx.to_f32() * 0.7, idx.to_f32() * 0.7, 0.5, false, false, false)
+        idx += 1
+    }
+    let golds: Vec<(f32, f32)> = [(-52.0, -18.0), (-46.0, 24.0), (-51.5, 5.0)]
+    idx = 0
+    for s in golds {
+        let y: f32 = lake_floor_y(s.0, s.1) + 0.22
+        add_resource(mut g, ITEM_GOLD, MODEL_GOLD, s.0, y, s.1, idx.to_f32() * 1.1, idx.to_f32() * 1.1, 0.45, false, false, false)
+        idx += 1
+    }
+    // Fässer an Deck (lokal zum Boot)
+    add_resource(mut g, ITEM_FASS, MODEL_BARREL, -1.8, 1.85, 10.9, 0.0, 0.0, 0.7, true, false, false)
+    add_resource(mut g, ITEM_FASS, MODEL_BARREL, 2.4, 1.85, 10.2, 0.8, 0.4, 0.7, true, false, false)
+    // treibende Fässer
+    let bfloat: Vec<(f32, f32)> = [(-34.0, -8.0), (-42.0, 8.0), (-37.0, 20.0)]
+    idx = 0
+    for s in bfloat {
+        add_resource(mut g, ITEM_FASS, MODEL_BARREL, s.0, 0.0, s.1, idx.to_f32() * 2.1, idx.to_f32() * 1.7, 0.7, false, true, false)
+        idx += 1
+    }
+    let bbed: Vec<(f32, f32)> = [(-49.0, 8.0), (-43.0, -20.0), (-30.0, 28.0)]
+    idx = 0
+    for s in bbed {
+        let y: f32 = lake_floor_y(s.0, s.1) + 0.3
+        add_resource(mut g, ITEM_FASS, MODEL_BARREL, s.0, y, s.1, idx.to_f32() * 2.6, 0.0, 0.7, false, false, false)
+        idx += 1
+    }
+    // Treibstofffässer
+    let fuel_bed: Vec<(f32, f32)> = [(-52.0, -32.0), (-36.0, 42.0)]
+    idx = 0
+    for s in fuel_bed {
+        let y: f32 = lake_floor_y(s.0, s.1) + 0.35
+        add_resource(mut g, ITEM_FASS, MODEL_BARREL_FUEL, s.0, y, s.1, idx.to_f32() * 1.9, 0.0, 0.75, false, false, true)
+        idx += 1
+    }
+    add_resource(mut g, ITEM_FASS, MODEL_BARREL_FUEL, -44.0, 0.0, -30.0, 0.7, 2.2, 0.75, false, true, true)
+}
+
+// ---- creatures ----
+
+pub fn clamp_swim_y(x: f32, z: f32, y: f32, min_y: f32, max_y: f32) -> f32 {
+    let lo: f32 = maxf(min_y, lake_floor_y(x, z) + 2.0)
+    let hi: f32 = maxf(lo, max_y)
+    clampf(y, lo, hi)
+}
+
+pub fn roam_point(mut g: Game, center_x: f32, center_z: f32, min_r: f32, max_r: f32, boat_avoid: bool) -> (f32, f32) {
+    let ox: f32 = center_x
+    let oz: f32 = center_z
+    for _i in 0..8 {
+        let a: f32 = rng_next(mut g.rng) * 6.2831853
+        let r: f32 = min_r + rng_next(mut g.rng) * (max_r - min_r)
+        ox = center_x + std.f32.sin(a) * r
+        oz = center_z + std.f32.cos(a) * r
+        let p: V3 = v3(ox, 0.0, oz)
+        let _ = clamp_to_lake(mut p, 15.0)
+        ox = p.x
+        oz = p.z
+        if !boat_avoid { return (ox, oz) }
+        let bx: f32 = g.boat_center.x + g.boat_offset.x - ox
+        let bz: f32 = g.boat_center.z + g.boat_offset.z - oz
+        if bx * bx + bz * bz > 12.0 * 12.0 { return (ox, oz) }
+    }
+    (ox, oz)
+}
+
+pub fn spawn_fish_entry(mut g: Game, big: bool, min_r: f32, max_r: f32) -> Fish {
+    let pos_pair = roam_point(mut g, g.pos.x, g.pos.z, min_r, max_r, true)
+    let min_y: f32 = if big { -10.5 } else { FISH_MIN_Y }
+    let max_y: f32 = if big { -6.0 } else { FISH_MAX_Y }
+    let lo: f32 = maxf(min_y, lake_floor_y(pos_pair.0, pos_pair.1) + 2.0)
+    let hi: f32 = maxf(lo, max_y)
+    let y: f32 = lo + rng_next(mut g.rng) * (hi - lo)
+    Fish {
+        x: pos_pair.0
+        y: y
+        z: pos_pair.1
+        heading: rng_next(mut g.rng) * 6.2831853
+        speed: if big { 0.5 + rng_next(mut g.rng) * 0.4 } else { 0.7 + rng_next(mut g.rng) * 0.8 }
+        turn_timer: 2.0 + rng_next(mut g.rng) * 4.0
+        vert_phase: rng_next(mut g.rng) * 10.0
+        dying: 0.0
+        alive: true
+    }
+}
+
+pub fn spawn_shark_entry(mut g: Game) -> Shark {
+    let pos_pair = roam_point(mut g, g.pos.x, g.pos.z, 55.0, 130.0, true)
+    let y: f32 = -10.0 + rng_next(mut g.rng) * 9.0
+    Shark {
+        x: pos_pair.0
+        y: y
+        z: pos_pair.1
+        heading: rng_next(mut g.rng) * 6.2831853
+        state: 0
+        cooldown: 0.0
+        turn_timer: 3.0
+        retreat_x: 1.0
+        retreat_z: 0.0
+    }
+}
+
+pub fn update_fish_list(mut g: Game, inp: Input, big: bool) {
+    let dt: f32 = inp.dt
+    let min_y: f32 = if big { -10.5 } else { FISH_MIN_Y }
+    let max_y: f32 = if big { -6.0 } else { FISH_MAX_Y }
+    let count: u64 = if big { g.big_fish.len() } else { g.fish.len() }
+    for i in 0..count {
+        let f: Fish = if big { g.big_fish[i] } else { g.fish[i] }
+        if !f.alive {
+            f.dying -= dt
+            if f.dying <= 0.0 {
+                let fresh: Fish = spawn_fish_entry(mut g, big, 22.0, 70.0)
+                f = fresh
+                f.alive = true
+            }
+            if big { g.big_fish[i] = f } else { g.fish[i] = f }
+            continue
+        }
+        let dx: f32 = f.x - g.pos.x
+        let dz: f32 = f.z - g.pos.z
+        let dist_p: f32 = std.f32.sqrt(dx * dx + dz * dz)
+        if dist_p > 120.0 {
+            let fresh: Fish = spawn_fish_entry(mut g, big, 22.0, 70.0)
+            if big { g.big_fish[i] = fresh } else { g.fish[i] = fresh }
+            continue
+        }
+        f.turn_timer -= dt
+        if f.turn_timer <= 0.0 {
+            f.heading += std.f32.sin(f.x * 0.7 + f.z * 1.3) * 1.2
+            f.turn_timer = 2.0 + rng_next(mut g.rng) * 4.0
+        }
+        let nx: f32 = f.x + std.f32.sin(f.heading) * f.speed * dt
+        let nz: f32 = f.z + std.f32.cos(f.heading) * f.speed * dt
+        let bdx: f32 = nx - (g.boat_center.x + g.boat_offset.x)
+        let bdz: f32 = nz - (g.boat_center.z + g.boat_offset.z)
+        if bdx * bdx + bdz * bdz < 12.0 * 12.0 || !inside_lake(nx, nz, 15.0) {
+            f.heading += 2.67
+        } else {
+            f.x = nx
+            f.z = nz
+        }
+        let ny: f32 = f.y + std.f32.sin(g.time * 0.8 + f.vert_phase) * 0.15 * dt
+        ny = clamp_swim_y(f.x, f.z, ny, min_y, max_y)
+        f.y = ny
+        if big { g.big_fish[i] = f } else { g.fish[i] = f }
+    }
+}
+
+pub fn update_sharks(mut g: Game, inp: Input, player_in_water: bool) {
+    let dt: f32 = inp.dt
+    let boat_x: f32 = g.boat_center.x + g.boat_offset.x
+    let boat_z: f32 = g.boat_center.z + g.boat_offset.z
+    for i in 0..g.sharks.len() {
+        let s: Shark = g.sharks[i]
+        s.cooldown = maxf(0.0, s.cooldown - dt)
+        let dx: f32 = g.pos.x - s.x
+        let dy: f32 = g.pos.y - s.y
+        let dz: f32 = g.pos.z - s.z
+        let dist_p: f32 = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+        if s.state != 1 && dist_p > 220.0 {
+            let fresh: Shark = spawn_shark_entry(mut g)
+            g.sharks[i] = fresh
+            continue
+        }
+        if s.state == 0 {
+            s.turn_timer -= dt
+            if s.turn_timer <= 0.0 {
+                s.heading += std.f32.sin(s.x * 0.7 + s.z * 1.3) * 1.2
+                s.turn_timer = 3.0 + fract(absf(s.x * 13.0)) * 4.0
+            }
+            let nx: f32 = s.x + std.f32.sin(s.heading) * SHARK_PATROL * dt
+            let nz: f32 = s.z + std.f32.cos(s.heading) * SHARK_PATROL * dt
+            let bdx: f32 = nx - boat_x
+            let bdz: f32 = nz - boat_z
+            if bdx * bdx + bdz * bdz < 144.0 || !inside_lake(nx, nz, 15.0) {
+                s.heading += 2.67
+            } else {
+                s.x = nx
+                s.z = nz
+            }
+            s.y = clamp_swim_y(s.x, s.z, s.y + (-6.0 - s.y) * minf(1.0, dt * 0.6), -10.0, -1.0)
+            if player_in_water && s.cooldown <= 0.0 && dist_p < SHARK_AGGRO {
+                s.state = 1
+            }
+        } else if s.state == 1 {
+            if !player_in_water || dist_p > SHARK_AGGRO * 1.5 {
+                s.state = 0
+            } else {
+                let dir: V3 = vnorm(v3(dx, dy, dz))
+                dir.y = minf(dir.y, 0.5)
+                let nd: V3 = vnorm(dir)
+                s.heading = std.f32.atan2(nd.x, nd.z)
+                s.x += nd.x * SHARK_SPEED * dt
+                s.y += nd.y * SHARK_SPEED * dt
+                s.z += nd.z * SHARK_SPEED * dt
+                s.y = clamp_swim_y(s.x, s.z, s.y, -10.0, -1.0)
+                if dist_p < SHARK_BITE {
+                    damage_player(mut g, SHARK_DAMAGE, 0)
+                    toast(mut g, "Haiangriff! -30 Leben", 2.4)
+                    cmd_sound(mut g.out, 3, 0.8)
+                    s.state = 2
+                    s.cooldown = 6.0
+                    let away: V3 = vnorm(v3(s.x - g.pos.x, 0.0, s.z - g.pos.z))
+                    if vlen2(away) < 0.01 { away = v3(1.0, 0.0, 0.0) }
+                    s.retreat_x = away.x
+                    s.retreat_z = away.z
+                }
+            }
+        } else {
+            s.heading = std.f32.atan2(s.retreat_x, s.retreat_z)
+            let nx: f32 = s.x + std.f32.sin(s.heading) * SHARK_SPEED * 0.8 * dt
+            let nz: f32 = s.z + std.f32.cos(s.heading) * SHARK_SPEED * 0.8 * dt
+            if inside_lake(nx, nz, 15.0) {
+                s.x = nx
+                s.z = nz
+            }
+            s.y = clamp_swim_y(s.x, s.z, s.y + (-6.0 - s.y) * minf(1.0, dt * 0.6), -10.0, -1.0)
+            if s.cooldown <= 0.0 { s.state = 0 }
+        }
+        g.sharks[i] = s
+    }
+}
+
+pub fn shark_swing(mut g: Game) -> bool {
+    if g.hotbar[g.hotbar_sel.to_u64()].id != ITEM_HAMMER { return false }
+    let eye: V3 = player_eye(g)
+    let fwd: V3 = look_forward(g.yaw, g.pitch)
+    let hit: bool = false
+    for i in 0..g.sharks.len() {
+        let s: Shark = g.sharks[i]
+        let to: V3 = v3(s.x - eye.x, s.y - eye.y, s.z - eye.z)
+        let dist: f32 = vlen(to)
+        if dist <= SHARK_SWING && vdot(vnorm(to), fwd) >= 0.25 {
+            let away: V3 = vnorm(v3(s.x - eye.x, 0.0, s.z - eye.z))
+            g.sharks[i].state = 2
+            g.sharks[i].cooldown = 18.0
+            g.sharks[i].retreat_x = if absf(away.x) > 0.01 { away.x } else { 1.0 }
+            g.sharks[i].retreat_z = away.z
+            hit = true
+            toast(mut g, "Hai vertrieben!", 2.2)
+            cmd_sound(mut g.out, 4, 0.8)
+        }
+    }
+    hit
+}
+
+// ---- sea monster / boss / giant ----
+
+pub fn boat_center_world(g: Game) -> V3 {
+    v3(g.boat_center.x + g.boat_offset.x, g.boat_center.y + g.boat_offset.y, g.boat_center.z + g.boat_offset.z)
+}
+
+pub fn update_monster(mut g: Game, inp: Input, player_in_water: bool) {
+    if g.monster.dormant { return }
+    let dt: f32 = inp.dt
+    let m: Monster = g.monster
+    m.cooldown = maxf(0.0, m.cooldown - dt)
+    let bc: V3 = boat_center_world(g)
+    let pdx: f32 = g.pos.x - m.x
+    let pdz: f32 = g.pos.z - m.z
+    let pdist: f32 = std.f32.sqrt(pdx * pdx + pdz * pdz)
+    let bdx: f32 = bc.x - m.x
+    let bdz: f32 = bc.z - m.z
+    let bdist: f32 = std.f32.sqrt(bdx * bdx + bdz * bdz)
+    // Schiff sinkt bereits?
+    if g.sinking && !g.sunk {
+        g.boat_offset.y -= 1.4 * dt
+        if g.boat_offset.y <= -9.0 {
+            g.sunk = true
+            die_player(mut g, 4)
+        }
+    }
+    let near_player: bool = player_in_water && pdist < 45.0
+    let near_boat: bool = bdist < 45.0
+    if m.state == 0 {
+        if near_player || near_boat { m.state = 1 }
+    }
+    if m.state == 1 {
+        if near_player && (!near_boat || pdist < bdist) {
+            let dx: f32 = g.pos.x - m.x
+            let dz: f32 = g.pos.z - m.z
+            let dy: f32 = g.pos.y - m.y
+            let d: f32 = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+            if d > 0.01 {
+                let step: f32 = 8.0 * dt
+                m.x += dx / d * step
+                m.y += dy / d * step * 0.5
+                m.z += dz / d * step
+                m.yaw = std.f32.atan2(dx, dz)
+            }
+            m.y = clamp_swim_y(m.x, m.z, m.y, -9.0, -0.2)
+            if d < 3.0 {
+                die_player(mut g, 3)
+            }
+        } else if near_boat {
+            let dx: f32 = bc.x - m.x
+            let dz: f32 = bc.z - m.z
+            let d: f32 = std.f32.sqrt(dx * dx + dz * dz)
+            if d > 0.01 {
+                let step: f32 = 8.0 * dt
+                m.x += dx / d * step
+                m.z += dz / d * step
+                m.yaw = std.f32.atan2(dx, dz)
+            }
+            m.y += (-2.5 - m.y) * minf(1.0, dt * 2.0)
+            if d < 6.5 && m.cooldown <= 0.0 {
+                g.monster_hits += 1
+                g.hit_flash = 1.0
+                cmd_sound(mut g.out, 4, 0.9)
+                if g.monster_hits >= 3 {
+                    toast(mut g, "Das Schiff sinkt!", 3.0)
+                    g.sinking = true
+                    g.steering = false
+                    g.boat_throttle = 0.0
+                    g.boat_speed = 0.0
+                    m.dormant = true
+                    g.boss.dormant = true
+                } else {
+                    toast(mut g, "Das Seemonster rammt das Schiff! (${g.monster_hits}/3)", 2.8)
+                }
+                m.cooldown = 6.0
+                m.state = 2
+                let away: V3 = vnorm(v3(m.x - bc.x, 0.0, m.z - bc.z))
+                if vlen2(away) < 0.01 { away = v3(1.0, 0.0, 0.0) }
+                m.retreat_x = away.x
+                m.retreat_z = away.z
+            }
+        } else {
+            m.state = 0
+        }
+    } else if m.state == 2 {
+        let step: f32 = 4.0 * dt
+        m.x += m.retreat_x * step
+        m.z += m.retreat_z * step
+        m.y += (-0.5 - m.y) * minf(1.0, dt * 1.5)
+        if m.cooldown <= 0.0 { m.state = 0 }
+        let p: V3 = v3(m.x, 0.0, m.z)
+        let _ = clamp_to_lake(mut p, 25.0)
+        m.x = p.x
+        m.z = p.z
+    } else {
+        // patrol around territory center
+        let tx: f32 = 350.0
+        let tz: f32 = 0.0
+        let dx: f32 = tx - m.x
+        let dz: f32 = tz - m.z
+        let d: f32 = std.f32.sqrt(dx * dx + dz * dz)
+        if d > 5.0 {
+            m.x += dx / d * 1.6 * dt
+            m.z += dz / d * 1.6 * dt
+            m.yaw = std.f32.atan2(dx, dz)
+        }
+        m.y += (-0.5 - m.y) * minf(1.0, dt * 1.0)
+    }
+    g.monster = m
+}
+
+pub fn update_boss(mut g: Game, inp: Input) {
+    if g.boss.dormant { return }
+    let dt: f32 = inp.dt
+    let b: Boss = g.boss
+    let bc: V3 = boat_center_world(g)
+    let nest_x: f32 = 700.0
+    let nest_z: f32 = 0.0
+    let ddx: f32 = bc.x - nest_x
+    let ddz: f32 = bc.z - nest_z
+    let dnest: f32 = std.f32.sqrt(ddx * ddx + ddz * ddz)
+    if !b.active {
+        if dnest < 115.0 {
+            b.active = true
+            b.state = 1
+            toast(mut g, "Das Wasser bebt – etwas Kolossales taucht auf!", 3.5)
+            cmd_sound(mut g.out, 10, 0.9)
+        } else {
+            // zurück zum Nest
+            b.x += (nest_x - b.x) * minf(1.0, dt * 0.5)
+            b.z += (nest_z - b.z) * minf(1.0, dt * 0.5)
+            b.y = -80.0
+            g.boss = b
+            return
+        }
+    }
+    if b.state == 1 {
+        // Anlauf in der Tiefe zu einem Punkt 130 m vom Boot
+        let dirx: f32 = ddx
+        let dirz: f32 = ddz
+        let dl: f32 = std.f32.sqrt(dirx * dirx + dirz * dirz)
+        if dl > 0.01 { dirx /= dl; dirz /= dl } else { dirx = 1.0; dirz = 0.0 }
+        let tx: f32 = bc.x + dirx * 130.0
+        let tz: f32 = bc.z + dirz * 130.0
+        let mx: f32 = tx - b.x
+        let mz: f32 = tz - b.z
+        let md: f32 = std.f32.sqrt(mx * mx + mz * mz)
+        if md > 6.0 {
+            b.x += mx / md * 14.0 * dt
+            b.z += mz / md * 14.0 * dt
+            b.yaw = std.f32.atan2(mx, mz)
+            b.y = -80.0
+        } else {
+            b.state = 2
+        }
+    } else if b.state == 2 {
+        // senkrecht durchbrechen
+        b.y += 9.0 * dt
+        if b.y >= 2.0 {
+            b.y = 2.0
+            b.state = 3
+        }
+    } else if b.state == 3 {
+        // Jagd aufs Boot
+        let dx: f32 = bc.x - b.x
+        let dz: f32 = bc.z - b.z
+        let dist: f32 = std.f32.sqrt(dx * dx + dz * dz)
+        let want_yaw: f32 = std.f32.atan2(dx, dz)
+        let diff: f32 = want_yaw - b.yaw
+        while diff > 3.14159 { diff -= 6.28318 }
+        while diff < -3.14159 { diff += 6.28318 }
+        b.yaw += clampf(diff, -0.15 * dt, 0.15 * dt)
+        let fx: f32 = std.f32.sin(b.yaw)
+        let fz: f32 = std.f32.cos(b.yaw)
+        b.x += fx * 4.875 * dt
+        b.z += fz * 4.875 * dt
+        b.y += (2.0 - b.y) * minf(1.0, dt * 2.0)
+        if dist < 16.0 {
+            die_player(mut g, 5)
+        }
+        if dist > 180.0 {
+            b.active = false
+            b.state = 0
+        }
+    } else {
+        b.x += (nest_x - b.x) * minf(1.0, dt * 0.4)
+        b.z += (nest_z - b.z) * minf(1.0, dt * 0.4)
+        b.y = -80.0
+    }
+    g.boss = b
+}
+
+pub fn update_giant(mut g: Game, inp: Input) {
+    let dt: f32 = inp.dt
+    let s: Giant = g.giant
+    let gx: f32 = 945.0
+    let gz: f32 = 0.0
+    let dx: f32 = g.pos.x - s.x
+    let dz: f32 = g.pos.z - s.z
+    let dist: f32 = std.f32.sqrt(dx * dx + dz * dz)
+    let dist_center: f32 = std.f32.sqrt((s.x - gx) * (s.x - gx) + (s.z - gz) * (s.z - gz))
+    s.cooldown = maxf(0.0, s.cooldown - dt)
+    if s.state == 0 {
+        if dist < 160.0 {
+            s.state = 1
+            s.timer = 0.0
+            toast(mut g, "Die Seemitte brodelt – ein Riese erhebt sich aus dem Wasser!", 4.0)
+            cmd_sound(mut g.out, 10, 0.9)
+        }
+    } else if s.state == 1 {
+        if dist > 340.0 {
+            s.state = 0
+        } else if dist < 75.0 && dist > 8.0 && s.cooldown <= 0.0 && g.pos.y > -8.0 && !g.underwater {
+            s.state = 2
+            s.timer = 2.0
+        } else if dist > 10.0 {
+            let want: f32 = std.f32.atan2(dx, dz)
+            let diff: f32 = want - s.yaw
+            while diff > 3.14159 { diff -= 6.28318 }
+            while diff < -3.14159 { diff += 6.28318 }
+            s.yaw += clampf(diff, -0.3 * dt, 0.3 * dt)
+            if dist_center < 260.0 {
+                s.x += std.f32.sin(s.yaw) * 3.0 * dt
+                s.z += std.f32.cos(s.yaw) * 3.0 * dt
+            }
+        }
+    } else if s.state == 2 {
+        // Ausholen
+        s.timer -= dt
+        let want: f32 = std.f32.atan2(dx, dz)
+        let diff: f32 = want - s.yaw
+        while diff > 3.14159 { diff -= 6.28318 }
+        while diff < -3.14159 { diff += 6.28318 }
+        s.yaw += clampf(diff, -0.5 * dt, 0.5 * dt)
+        if s.timer <= 0.0 {
+            // Aufschlag: wer an der Oberfläche/an Deck ist und nah genug, stirbt
+            if dist < 75.0 && g.pos.y > -8.0 && !g.underwater {
+                damage_player(mut g, 1000.0, 6)
+            } else {
+                cmd_sound(mut g.out, 10, 0.5)
+            }
+            s.state = 1
+            s.cooldown = 4.0
+        }
+    }
+    g.giant = s
+    // Schwimmer vom Körper wegschieben
+    if g.pstate == PSTATE_SWIM || g.pstate == PSTATE_DIVE {
+        let d: f32 = dist
+        if d < 16.0 && d > 0.01 {
+            g.pos.x += dx / d * (16.0 - d)
+            g.pos.z += dz / d * (16.0 - d)
+        }
+    }
+}
+
+// ---- stalker / sunkey ----
+
+pub fn look_angle_ok(eye: V3, forward: V3, center: V3, size: f32) -> bool {
+    let to: V3 = vsub(center, eye)
+    let dist: f32 = vlen(to)
+    if dist < 0.01 { return false }
+    let tol: f32 = 0.7 * size / dist + 0.06
+    vdot(vnorm(to), forward) >= 1.0 - tol * tol * 0.5
+}
+
+pub fn stalker_mode(g: Game) -> u8 {
+    let in_temple: bool = absf(g.pos.x - TT_X) < 60.0 && absf(g.pos.z - TT_Z) < 60.0 && g.pos.y < -22.0
+    if in_temple { return 3 }
+    if g.pstate == PSTATE_WALK && (absf(g.pos.x - (g.boat_center.x + g.boat_offset.x)) < 15.0 && absf(g.pos.z - (g.boat_center.z + g.boat_offset.z)) < 16.0) { return 0 }
+    if g.pstate == PSTATE_DIVE { return 2 }
+    1
+}
+
+pub fn stalker_place(mut g: Game, mode: u8) {
+    let f_flat: V3 = look_flat_forward(g.yaw)
+    let right: V3 = look_right(g.yaw)
+    let x: f32 = g.pos.x
+    let y: f32 = 8.0
+    let z: f32 = g.pos.z
+    if mode == 0 {
+        // an Deck: eins der Decksplätze
+        let lx: f32 = -2.0 + rng_next(mut g.rng) * 4.0
+        let lz: f32 = -8.0 + rng_next(mut g.rng) * 16.0
+        let p: V3 = boat_local_to_world(g, v3(lx, BOAT_DECK_Y, lz))
+        x = p.x
+        y = p.y
+        z = p.z
+    } else if mode == 1 {
+        let d: f32 = 30.0 + rng_next(mut g.rng) * 35.0
+        let side: f32 = (rng_next(mut g.rng) - 0.5) * 0.5 * d
+        let hgt: f32 = 16.0 + rng_next(mut g.rng) * 22.0
+        x = g.pos.x + f_flat.x * d + right.x * side
+        z = g.pos.z + f_flat.z * d + right.z * side
+        y = hgt
+    } else if mode == 2 {
+        let d: f32 = 9.0 + rng_next(mut g.rng) * 8.0
+        let side: f32 = (rng_next(mut g.rng) - 0.5) * 6.0
+        x = g.pos.x + f_flat.x * d + right.x * side
+        z = g.pos.z + f_flat.z * d + right.z * side
+        y = clampf(g.pos.y - 1.0 + (rng_next(mut g.rng) - 0.5) * 6.0, -70.0, -3.0)
+    } else {
+        let d: f32 = 7.0 + rng_next(mut g.rng) * 19.0
+        x = g.pos.x + f_flat.x * d
+        z = g.pos.z + f_flat.z * d
+        y = TT_BODEN
+    }
+    g.stalker.x = x
+    g.stalker.y = y
+    g.stalker.z = z
+}
+
+pub fn update_stalker(mut g: Game, inp: Input) {
+    let dt: f32 = inp.dt
+    let s: Stalker = g.stalker
+    s.blocked = g.sunkey.visible
+    if s.visible {
+        let mode: u8 = s.mode
+        let gone: bool = false
+        if mode == 2 && !g.underwater { gone = true }
+        if mode == 1 && g.underwater { gone = true }
+        if mode == 3 && !(absf(g.pos.x - TT_X) < 65.0 && absf(g.pos.z - TT_Z) < 65.0) { gone = true }
+        let eye: V3 = player_eye(g)
+        let center: V3 = v3(s.x, s.y + 1.2, s.z)
+        let fwd: V3 = look_forward(g.yaw, g.pitch)
+        let looking: bool = look_angle_ok(eye, fwd, center, 2.4)
+        let dist: f32 = vdist(eye, center)
+        let flee_r: f32 = if mode == 0 { 5.0 } else if mode == 1 { 14.0 } else if mode == 2 { 3.0 } else { 3.5 }
+        if mode == 3 && dist < 2.5 { gone = true }
+        if mode != 3 && dist < flee_r { gone = true }
+        if looking {
+            s.look_timer = minf(5.0, s.look_timer + dt)
+        } else {
+            s.look_timer = maxf(0.0, s.look_timer - dt * 1.5)
+        }
+        if s.look_timer >= 5.0 {
+            g.jump_kind = 1
+            g.jump_timer = 1.2
+            if !g.cheat_unendlich {
+                g.leben = minf(g.leben, 10.0)
+            }
+            g.hit_flash = 1.0
+            toast(mut g, "Etwas hat dich angesprungen … nur noch 10 % Leben", 3.2)
+            cmd_sound(mut g.out, 5, 0.9)
+            s.visible = false
+            s.look_timer = 0.0
+            s.pause = 70.0 + rng_next(mut g.rng) * 100.0
+        } else if gone {
+            s.visible = false
+            s.look_timer = 0.0
+            s.pause = if mode == 3 { 10.0 + rng_next(mut g.rng) * 18.0 } else { 70.0 + rng_next(mut g.rng) * 100.0 }
+        } else if !looking || s.look_timer == 0.0 {
+            s.timer -= dt
+            if s.timer <= 0.0 {
+                s.visible = false
+                s.look_timer = 0.0
+                s.pause = if mode == 3 { 10.0 + rng_next(mut g.rng) * 18.0 } else { 70.0 + rng_next(mut g.rng) * 100.0 }
+            }
+        }
+    } else {
+        s.look_timer = maxf(0.0, s.look_timer - dt * 1.5)
+        s.pause -= dt
+        if s.pause <= 0.0 && !g.sunkey.visible {
+            let mode: u8 = stalker_mode(g)
+            s.mode = mode
+            stalker_place(mut g, mode)
+            s.visible = true
+            s.look_timer = 0.0
+            if mode == 0 { s.timer = 40.0 }
+            else if mode == 1 { s.timer = 22.0 }
+            else if mode == 2 { s.timer = 30.0 }
+            else { s.timer = 18.0 }
+        }
+    }
+    g.stalker = s
+}
+
+pub fn update_sunkey(mut g: Game, inp: Input) {
+    if !g.sunkey.has { return }
+    let dt: f32 = inp.dt
+    let s: Sunkey = g.sunkey
+    s.blocked = g.stalker.visible
+    if s.visible {
+        if g.underwater {
+            s.visible = false
+            s.look_timer = 0.0
+            s.pause = 80.0 + rng_next(mut g.rng) * 120.0
+        } else {
+            let eye: V3 = player_eye(g)
+            let center: V3 = v3(s.x, s.y + 2.25, s.z)
+            let fwd: V3 = look_forward(g.yaw, g.pitch)
+            let looking: bool = look_angle_ok(eye, fwd, center, 4.5)
+            if looking {
+                s.look_timer = minf(5.0, s.look_timer + dt)
+            } else {
+                s.look_timer = maxf(0.0, s.look_timer - dt * 1.5)
+            }
+            if s.look_timer >= 5.0 {
+                g.jump_kind = 2
+                g.jump_timer = 1.2
+                s.visible = false
+                s.look_timer = 0.0
+                s.pause = 80.0 + rng_next(mut g.rng) * 120.0
+            } else if !looking || s.look_timer == 0.0 {
+                s.timer -= dt
+                if s.timer <= 0.0 {
+                    s.visible = false
+                    s.look_timer = 0.0
+                    s.pause = 80.0 + rng_next(mut g.rng) * 120.0
+                }
+            }
+        }
+    } else {
+        s.look_timer = maxf(0.0, s.look_timer - dt * 1.5)
+        s.pause -= dt
+        if s.pause <= 0.0 && !g.stalker.visible && !g.underwater {
+            let eye: V3 = player_eye(g)
+            let f_flat: V3 = look_flat_forward(g.yaw)
+            let right: V3 = look_right(g.yaw)
+            let spread: f32 = (rng_next(mut g.rng) - 0.5) * 2.0 * 0.45
+            // Abstand ~100 m, leicht seitlich versetzt
+            let sx: f32 = f_flat.x * 100.0 + right.x * spread * 100.0
+            let sz: f32 = f_flat.z * 100.0 + right.z * spread * 100.0
+            s.x = eye.x + sx
+            s.z = eye.z + sz
+            s.y = SEA_LEVEL + 0.3
+            s.visible = true
+            s.timer = 50.0
+            s.look_timer = 0.0
+        }
+    }
+    g.sunkey = s
+}
+
+// ---- temple effects & traps ----
+
+pub fn trap_damage(kind: u8) -> f32 {
+    if kind == 0 { 25.0 } else if kind == 1 { 35.0 } else if kind == 2 { 15.0 } else { 40.0 }
+}
+
+pub fn trap_name(kind: u8) -> str {
+    if kind == 0 { "Stachelfalle" } else if kind == 1 { "Pendelaxt" } else if kind == 2 { "Harpunenfalle" } else { "Fallbeil" }
+}
+
+pub fn trap_period(kind: u8) -> f32 {
+    if kind == 0 { 3.4 } else if kind == 1 { 2.8 } else if kind == 2 { 2.4 } else { 3.6 }
+}
+
+pub fn trap_active(trap: Trap, time: f32) -> bool {
+    let p: f32 = trap_period(trap.kind)
+    let ph: f32 = fract(time / p + trap.phase)
+    ph < 0.22
+}
+
+pub fn update_temple_effects(mut g: Game, inp: Input) {
+    let dt: f32 = inp.dt
+    let eye: V3 = player_eye(g)
+    g.bubble_in = false
+    for b in g.bubble_positions {
+        let dx: f32 = eye.x - b.x
+        let dy: f32 = eye.y - b.y
+        let dz: f32 = eye.z - b.z
+        if dx * dx + dy * dy + dz * dz < 1.4 * 1.4 {
+            g.bubble_in = true
+            if g.luft < 100.0 { g.luft = minf(100.0, g.luft + AIR_REGEN * dt) }
+        }
+    }
+    g.trap_protect = maxf(0.0, g.trap_protect - dt)
+    if g.trap_protect <= 0.0 {
+        for t in g.traps {
+            if trap_active(t, g.time) {
+                let dx: f32 = g.pos.x - t.x
+                let dz: f32 = g.pos.z - t.z
+                let dy: f32 = (g.pos.y + 0.8) - t.y
+                let r: f32 = if t.kind == 1 { 2.4 } else { 1.9 }
+                if dx * dx + dz * dz < r * r && absf(dy) < 2.2 {
+                    let dmg: f32 = trap_damage(t.kind)
+                    damage_player(mut g, dmg, 7)
+                    g.hit_flash = 1.0
+                    toast(mut g, "${trap_name(t.kind)}! -${dmg.to_u32()} Leben", 2.4)
+                    cmd_sound(mut g.out, 11, 0.8)
+                    g.trap_protect = 1.3
+                    break
+                }
+            }
+        }
+    }
+    // Fallen-Lärm? nichts weiter
+}
+
+// ---- atmosphere / why / parade ----
+
+pub fn update_stoerung(mut g: Game) {
+    let frac: f32 = 0.0
+    if g.stalker.visible { frac = maxf(frac, g.stalker.look_timer / 5.0) }
+    if g.sunkey.visible { frac = maxf(frac, g.sunkey.look_timer / 5.0) }
+    let raw: f32 = maxf(0.0, (frac - 0.12) / 0.88)
+    g.stoerung = std.f32.pow(raw, 2.2)
+}
+
+pub fn update_why(mut g: Game, dt: f32) {
+    g.why_timer += dt
+    if g.why_timer >= 27.0 {
+        g.state = 1
+        g.parade_timer = 14.0
+        cmd_sound(mut g.out, 6, 0.85)
+        if g.stalker.visible { g.stalker.visible = false }
+        if g.sunkey.visible { g.sunkey.visible = false }
+    }
+}
+
+// ---- interaction ----
+
+pub fn update_interaction(mut g: Game, inp: Input) {
+    g.prompt = ""
+    g.prompt_kind = 0
+    g.interact_kind = 0
+    g.interact_idx = -1
+    if g.steering {
+        g.prompt = "W/S: Fahrhebel · A/D: Steuerrad · E: Steuer loslassen"
+        g.prompt_kind = 6
+        return
+    }
+    if g.pstate == PSTATE_CLIMB && !g.climbing_moving {
+        g.prompt = "Leiter: Blick hoch/runter · Leertaste: loslassen"
+        g.prompt_kind = 7
+    }
+    let eye: V3 = player_eye(g)
+    let fwd: V3 = look_forward(g.yaw, g.pitch)
+    let best_dist: f32 = 3.2
+    let best_kind: u8 = 0
+    let best_idx: i32 = -1
+    let best_prompt: str = ""
+    // Ressourcen
+    for i in 0..g.resources.len() {
+        let r: Resource = g.resources[i]
+        if !r.alive { continue }
+        let rp: V3 = resource_world_pos(g, r)
+        let to: V3 = vsub(rp, eye)
+        let dist: f32 = vlen(to)
+        if dist > best_dist { continue }
+        if dist > 1.2 && vdot(vnorm(to), fwd) < 0.25 { continue }
+        best_dist = dist
+        best_kind = 1
+        best_idx = i.to_i32()
+        best_prompt = "E: Aufheben"
+    }
+    // Fische
+    for i in 0..g.fish.len() {
+        let f: Fish = g.fish[i]
+        if !f.alive || f.dying > 0.0 { continue }
+        let fp: V3 = v3(f.x, f.y, f.z)
+        let to: V3 = vsub(fp, eye)
+        let dist: f32 = vlen(to)
+        if dist > 2.8 || dist > best_dist + 0.4 { continue }
+        if dist > 1.2 && vdot(vnorm(to), fwd) < 0.25 { continue }
+        best_dist = dist
+        best_kind = 2
+        best_idx = i.to_i32()
+        best_prompt = "E: Fangen"
+    }
+    for i in 0..g.big_fish.len() {
+        let f: Fish = g.big_fish[i]
+        if !f.alive || f.dying > 0.0 { continue }
+        let fp: V3 = v3(f.x, f.y, f.z)
+        let to: V3 = vsub(fp, eye)
+        let dist: f32 = vlen(to)
+        if dist > 3.0 || dist > best_dist + 0.4 { continue }
+        if dist > 1.2 && vdot(vnorm(to), fwd) < 0.25 { continue }
+        best_dist = dist
+        best_kind = 3
+        best_idx = i.to_i32()
+        best_prompt = "E: Fangen"
+    }
+    // Werkbank
+    let wb: V3 = boat_local_to_world(g, v3(-1.75, 2.0, 8.3))
+    let dwt: f32 = vdist(wb, eye)
+    if dwt < 2.8 && dwt < best_dist + 0.5 {
+        let to: V3 = vsub(wb, eye)
+        if dwt < 1.3 || vdot(vnorm(to), fwd) > 0.1 {
+            best_dist = dwt
+            best_kind = 4
+            best_idx = 0
+            best_prompt = "E: Werkbank benutzen"
+        }
+    }
+    // Motor
+    let mp: V3 = boat_local_to_world(g, v3(0.0, 1.9, 6.7))
+    let dmt: f32 = vdist(mp, eye)
+    if dmt < 3.0 && dmt < best_dist + 0.5 {
+        let to: V3 = vsub(mp, eye)
+        if dmt < 1.3 || vdot(vnorm(to), fwd) > 0.1 {
+            best_dist = dmt
+            best_kind = 5
+            best_idx = 0
+            if motor_complete(g) { best_prompt = "Motor läuft!" }
+            else if g.motor_running { best_prompt = "Motor läuft!" }
+            else { best_prompt = "E: Material anwenden" }
+        }
+    }
+    // Helm
+    let hp: V3 = boat_local_to_world(g, v3(0.0, 5.0, -9.2))
+    let dhm: f32 = vdist(hp, eye)
+    if dhm < 3.0 && dhm < best_dist + 0.5 {
+        let to: V3 = vsub(hp, eye)
+        if dhm < 1.3 || vdot(vnorm(to), fwd) > 0.1 {
+            best_dist = dhm
+            best_kind = 6
+            best_idx = 0
+            if motor_complete(g) && g.motor_running { best_prompt = "E: Steuer übernehmen" }
+            else { best_prompt = "Steuerstand (der Motor läuft nicht)" }
+        }
+    }
+    if best_kind != 0 {
+        g.interact_kind = best_kind
+        g.interact_idx = best_idx
+        if g.prompt_kind != 7 { g.prompt = best_prompt }
+        if g.interact_kind == 5 { g.prompt_kind = 5 }
+        else if g.interact_kind == 6 { g.prompt_kind = 6 }
+        else { g.prompt_kind = 1 }
+    } else if g.prompt_kind == 0 && g.bubble_in {
+        g.prompt = "Luftblase – durchatmen"
+        g.prompt_kind = 8
+    }
+}

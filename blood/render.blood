@@ -1,0 +1,596 @@
+namespace ditd
+
+pub fn draw_world_box_cmd(mut b: std.bytes.Bytes, wb: WorldBox) {
+    let pos: V3 = v3((wb.b.minx + wb.b.maxx) * 0.5, (wb.b.miny + wb.b.maxy) * 0.5, (wb.b.minz + wb.b.maxz) * 0.5)
+    let size: V3 = v3(wb.b.maxx - wb.b.minx, wb.b.maxy - wb.b.miny, wb.b.maxz - wb.b.minz)
+    cmd_box(mut b, pos, size, 0.0, wb.color, wb.emissive)
+}
+
+pub fn render_env_and_camera(mut g: Game, inp: Input) {
+    let eye: V3 = if g.steering {
+        let pivot: V3 = v3(g.pos.x, g.pos.y + 2.5, g.pos.z)
+        let yawc: f32 = g.boat_yaw
+        let pitchc: f32 = clampf(g.pitch, -1.35, -0.08)
+        let f: V3 = look_forward(yawc, pitchc)
+        vsub(pivot, vscale(f, 20.0))
+    } else {
+        player_eye(g)
+    }
+    // Nebel / Unterwasser
+    let fog_r: f32 = 0.624
+    let fog_g: f32 = 0.722
+    let fog_b: f32 = 0.784
+    let fog_d: f32 = 0.011
+    let sky_r: f32 = if g.underwater { 0.043 } else { 0.624 }
+    let sky_g: f32 = if g.underwater { 0.212 } else { 0.722 }
+    let sky_b: f32 = if g.underwater { 0.267 } else { 0.784 }
+    if g.underwater {
+        fog_r = 0.043
+        fog_g = 0.212
+        fog_b = 0.267
+        fog_d = 0.075
+        // Trübung rund um den Riesen
+        let dx: f32 = eye.x - g.giant.x
+        let dz: f32 = eye.z - g.giant.z
+        let dist: f32 = std.f32.sqrt(dx * dx + dz * dz)
+        let t: f32 = clampf(1.0 - (dist - 110.0) / 60.0, 0.0, 1.0)
+        if t > 0.0 {
+            fog_r = lerp(fog_r, 0.165, t)
+            fog_g = lerp(fog_g, 0.204, t)
+            fog_b = lerp(fog_b, 0.157, t)
+            fog_d = lerp(fog_d, 0.32, t)
+        }
+    }
+    cmd_env(mut g.out, g.time, g.underwater, g.stoerung, fog_r, fog_g, fog_b, fog_d, sky_r, sky_g, sky_b)
+    if g.steering {
+        let yawc: f32 = g.boat_yaw
+        let pitchc: f32 = clampf(g.pitch, -1.35, -0.08)
+        cmd_cam(mut g.out, eye, yawc, pitchc, 70.0)
+    } else {
+        // kleines Shake bei Treffer/Störung
+        let sh: f32 = g.hit_flash * 0.04
+        let e2: V3 = v3(eye.x + std.f32.sin(g.time * 73.0) * sh, eye.y + std.f32.cos(g.time * 59.0) * sh, eye.z)
+        cmd_cam(mut g.out, e2, g.yaw, g.pitch, 70.0)
+    }
+}
+
+pub fn render_world_geometry(mut g: Game, inp: Input) {
+    let eye: V3 = player_eye(g)
+    let bc: V3 = boat_center_world(g)
+    let near_boat: bool = vdist(eye, bc) < 160.0
+    if near_boat {
+        for part in g.boat_parts {
+            let wp: V3 = boat_local_to_world(g, part.pos)
+            cmd_box(mut g.out, wp, part.size, g.boat_yaw, part.color, part.emissive)
+        }
+        // Motor-Modell + Glühen
+        let ml: V3 = boat_local_to_world(g, v3(0.0, 2.1, 6.7))
+        if g.motor_running {
+            cmd_model(mut g.out, MODEL_MOTOR_RUNNING, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xffffffff, 0.1)
+            let glow: f32 = 0.7 + std.f32.sin(g.time * 9.0) * 0.2
+            cmd_model(mut g.out, MODEL_MOTOR, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xffffffff, glow)
+        } else {
+            cmd_model(mut g.out, MODEL_MOTOR, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xffffffff, 0.0)
+        }
+        // Telefon
+        let tl: V3 = boat_local_to_world(g, v3(2.1, 2.7, 8.4))
+        cmd_model(mut g.out, MODEL_TELEPHONE, tl, v3(0.5, 0.5, 0.5), g.boat_yaw, 0.0, 0.0, 0xffffffff, 0.0)
+    }
+    // Tempelgeometrie nur in der Nähe zeichnen
+    let tdx: f32 = g.pos.x - TT_X
+    let tdz: f32 = g.pos.z - TT_Z
+    if std.f32.sqrt(tdx * tdx + tdz * tdz) < 220.0 {
+        for wb in g.world_boxes {
+            let cx: f32 = (wb.b.minx + wb.b.maxx) * 0.5
+            let cz: f32 = (wb.b.minz + wb.b.maxz) * 0.5
+            let dx: f32 = cx - eye.x
+            let dz: f32 = cz - eye.z
+            if dx * dx + dz * dz < 150.0 * 150.0 {
+                draw_world_box_cmd(mut g.out, wb)
+            }
+        }
+    }
+}
+
+pub fn model_base_pos(p: V3, size: f32) -> V3 {
+    v3(p.x, p.y + size * 0.5, p.z)
+}
+
+pub fn yaw_face(from_x: f32, from_z: f32, to_x: f32, to_z: f32) -> f32 {
+    std.f32.atan2(-(to_x - from_x), -(to_z - from_z))
+}
+
+pub fn render_entities(mut g: Game, inp: Input) {
+    let eye: V3 = player_eye(g)
+    // Ressourcen
+    for r in g.resources {
+        if !r.alive { continue }
+        let rp: V3 = resource_world_pos(g, r)
+        let dx: f32 = rp.x - eye.x
+        let dz: f32 = rp.z - eye.z
+        let dy: f32 = rp.y - eye.y
+        if dx * dx + dy * dy + dz * dz > 140.0 * 140.0 { continue }
+        if r.model == 0 {
+            let yaw: f32 = r.yaw
+            if r.floats { yaw += g.time * 0.03 }
+            cmd_box(mut g.out, rp, v3(1.1, 0.08, 0.45), yaw, COL_PLANK, 0.0)
+        } else {
+            let yaw: f32 = r.yaw
+            if r.on_boat { yaw += g.boat_yaw }
+            if r.floats { yaw += g.time * 0.05 }
+            let col: u32 = 0xffffffff
+            if r.fuel_barrel { col = 0xffb0a8ff }
+            cmd_model(mut g.out, r.model, rp, v3(r.size, r.size, r.size), yaw, 0.0, 0.0, col, 0.0)
+        }
+    }
+    // Fische
+    for f in g.fish {
+        if !f.alive || f.dying > 0.0 { continue }
+        let p: V3 = v3(f.x, f.y, f.z)
+        if vdist2(p, eye) > 130.0 * 130.0 { continue }
+        cmd_model(mut g.out, MODEL_FISH, p, v3(0.6, 0.6, 0.6), f.heading + 3.14159, 0.0, 0.0, 0xffffffff, 0.0)
+    }
+    for f in g.big_fish {
+        if !f.alive || f.dying > 0.0 { continue }
+        let p: V3 = v3(f.x, f.y, f.z)
+        if vdist2(p, eye) > 140.0 * 140.0 { continue }
+        cmd_model(mut g.out, MODEL_FISH_BIG, p, v3(1.35, 1.35, 1.35), f.heading + 3.14159, 0.0, 0.0, 0xffffffff, 0.0)
+    }
+    // Haie
+    for s in g.sharks {
+        let p: V3 = v3(s.x, s.y, s.z)
+        if vdist2(p, eye) > 230.0 * 230.0 { continue }
+        let pitch: f32 = 0.0
+        if s.state == 1 { pitch = 0.2 }
+        cmd_model(mut g.out, MODEL_SHARK, p, v3(SHARK_SIZE, SHARK_SIZE, SHARK_SIZE), s.heading + 3.14159, pitch, 0.0, 0xffffffff, 0.0)
+    }
+    // Seemonster
+    if !g.monster.dormant {
+        let m: Monster = g.monster
+        let p: V3 = v3(m.x, m.y, m.z)
+        if vdist2(p, eye) < 350.0 * 350.0 {
+            cmd_model(mut g.out, MODEL_SEAMONSTER, p, v3(12.0, 12.0, 12.0), m.yaw, 0.0, 0.0, 0xffffffff, 0.0)
+        }
+    }
+    // Boss
+    if !g.boss.dormant && g.boss.active {
+        let b: Boss = g.boss
+        let p: V3 = v3(b.x, b.y, b.z)
+        let pitch: f32 = 0.0
+        if b.state == 2 { pitch = -1.5708 }
+        cmd_model(mut g.out, MODEL_BOSS, p, v3(180.0, 180.0, 180.0), b.yaw, pitch, 0.0, 0xffffffff, 0.0)
+    }
+    // Riese
+    if g.giant.state != 0 {
+        let s: Giant = g.giant
+        let p: V3 = v3(s.x, -5.0, s.z)
+        cmd_model(mut g.out, MODEL_GIANT, p, v3(130.0, 130.0, 130.0), s.yaw, 0.0, 0.0, 0xffffffff, 0.0)
+    }
+    // Stalker
+    if g.stalker.visible {
+        let s: Stalker = g.stalker
+        let p: V3 = model_base_pos(v3(s.x, s.y, s.z), 2.4)
+        let yw: f32 = yaw_face(s.x, s.z, g.pos.x, g.pos.z)
+        cmd_model(mut g.out, MODEL_STALKER, p, v3(2.4, 2.4, 2.4), yw, 0.0, 0.0, 0xffffffff, 0.05)
+    }
+    // Sunkey
+    if g.sunkey.visible {
+        let s: Sunkey = g.sunkey
+        let p: V3 = model_base_pos(v3(s.x, s.y, s.z), 4.5)
+        let yw: f32 = yaw_face(s.x, s.z, g.pos.x, g.pos.z)
+        cmd_model(mut g.out, MODEL_SUNKEY, p, v3(4.5, 4.5, 4.5), yw, 0.0, 0.0, 0xffffffff, 0.1)
+    }
+    // Luftblasen
+    for bp in g.bubble_positions {
+        if vdist2(bp, eye) > 90.0 * 90.0 { continue }
+        let bob: f32 = std.f32.sin(g.time * 2.0 + bp.x * 0.3) * 0.08
+        cmd_box(mut g.out, v3(bp.x, bp.y + bob, bp.z), v3(0.35, 0.35, 0.35), g.time * 0.3, COL_BUBBLE, 0.5)
+    }
+    // Fallen
+    let tdx: f32 = g.pos.x - TT_X
+    let tdz: f32 = g.pos.z - TT_Z
+    if std.f32.sqrt(tdx * tdx + tdz * tdz) < 220.0 {
+        for t in g.traps {
+            let active: bool = trap_active(t, g.time)
+            let color: u32 = if active { 0xff3020ff } else { 0x2a2a2aff }
+            let ph: f32 = fract(g.time / trap_period(t.kind) + t.phase)
+            if t.kind == 0 {
+                let h: f32 = if ph < 0.22 { 2.1 } else if ph > 0.8 { 0.35 } else { 0.05 }
+                cmd_box(mut g.out, v3(t.x, t.y, t.z), v3(2.0, h, 0.18), 0.0, color, if active { 0.4 } else { 0.0 })
+                cmd_box(mut g.out, v3(t.x, t.y, t.z), v3(0.18, h, 2.0), 0.0, color, if active { 0.4 } else { 0.0 })
+            } else if t.kind == 1 {
+                let ang: f32 = (ph - 0.5) * 2.0
+                let cx: f32 = t.x + if t.axis == 0 { ang * 1.8 } else { 0.0 }
+                let cz: f32 = t.z + if t.axis == 1 { ang * 1.8 } else { 0.0 }
+                cmd_box(mut g.out, v3(cx, t.y, cz), if t.axis == 0 { v3(0.15, 2.6, 2.8) } else { v3(2.8, 2.6, 0.15) }, 0.0, color, if active { 0.4 } else { 0.0 })
+            } else if t.kind == 2 {
+                let off: f32 = (ph - 0.5) * 6.0
+                let cx: f32 = t.x + if t.axis == 0 { off } else { 0.0 }
+                let cz: f32 = t.z + if t.axis == 1 { off } else { 0.0 }
+                cmd_box(mut g.out, v3(cx, t.y, cz), if t.axis == 0 { v3(2.4, 0.12, 0.12) } else { v3(0.12, 0.12, 2.4) }, 0.0, color, if active { 0.5 } else { 0.0 })
+            } else {
+                let drop: f32 = if ph > 0.75 && ph < 0.95 { (ph - 0.75) * 4.0 * 2.4 } else if ph >= 0.95 { 2.4 } else { 0.1 }
+                cmd_box(mut g.out, v3(t.x, t.y + 1.3 - drop, t.z), v3(2.4, 2.6, 0.16), 0.0, color, if active { 0.4 } else { 0.0 })
+            }
+        }
+    }
+    // Jumpscare-Modelle direkt vor der Kamera
+    if g.jump_timer > 0.0 {
+        let f: V3 = look_forward(g.yaw, g.pitch)
+        if g.jump_kind == 1 {
+            let p: V3 = vadd(eye, vscale(f, 1.2))
+            cmd_model(mut g.out, MODEL_STALKER, p, v3(2.4, 2.4, 2.4), g.yaw + 3.14159, 0.0, 0.0, 0xffffffff, 0.1)
+        } else if g.jump_kind == 2 {
+            let p: V3 = vadd(eye, vscale(f, 1.6))
+            cmd_model(mut g.out, MODEL_SUNKEY, p, v3(4.5, 4.5, 4.5), g.yaw + 3.14159, 0.0, 0.0, 0xffffffff, 0.1)
+        }
+    }
+    // Sunkey-Parade
+    if g.state == 1 && g.parade_timer > 0.0 {
+        let fwd: V3 = look_flat_forward(g.yaw)
+        let right: V3 = look_right(g.yaw)
+        let prog: f32 = 1.0 - g.parade_timer / 14.0
+        for i in 0..8u32 {
+            let xoff: f32 = 14.0 - prog * 53.6 + i.to_f32() * 3.2
+            let p: V3 = v3(eye.x + fwd.x * 10.0 + right.x * xoff, eye.y + 1.0, eye.z + fwd.z * 10.0 + right.z * xoff)
+            cmd_model(mut g.out, MODEL_SUNKEY, p, v3(6.0, 6.0, 6.0), g.yaw + 3.14159, 0.0, 0.0, 0xffffffff, 0.2)
+        }
+    }
+}
+
+pub fn draw_panel(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32) {
+    cmd_rect(mut b, x - 3.0, y - 3.0, w + 6.0, h + 6.0, COL_UI_BORDER)
+    cmd_rect(mut b, x, y, w, h, COL_UI_BG)
+}
+
+pub fn draw_bar(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, frac: f32, color: u32) {
+    cmd_rect(mut b, x - 1.0, y - 1.0, w + 2.0, h + 2.0, 0x000000cc)
+    cmd_rect(mut b, x, y, w, h, 0x1c2a30ff)
+    let f: f32 = clampf(frac, 0.0, 1.0)
+    if f > 0.0 {
+        cmd_rect(mut b, x, y, w * f, h, color)
+    }
+}
+
+pub fn draw_slot_box(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, selected: bool) {
+    cmd_rect(mut b, x - 2.0, y - 2.0, w + 4.0, h + 4.0, if selected { COL_WHITE } else { 0x6a8088ff })
+    cmd_rect(mut b, x, y, w, h, 0x102028dd)
+}
+
+pub fn draw_slot_content(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, slot: Slot) {
+    if slot.id != ITEM_NONE && slot.count > 0 {
+        cmd_text(mut b, x + w * 0.5, y + h * 0.5 - 10.0, 20.0, COL_UI_TEXT, 1, item_short(slot.id))
+        cmd_text(mut b, x + w - 4.0, y + h - 15.0, 12.0, COL_UI_TEXT, 2, "${slot.count}")
+    }
+}
+
+pub fn death_title(code: u8) -> str {
+    if code == 1 { return "DU BIST ERTRUNKEN" }
+    if code == 3 { return "DAS SEEMONSTER HAT DICH ERWISCHT" }
+    if code == 4 { return "DAS SCHIFF IST GESUNKEN" }
+    if code == 5 { return "DAS BOOT WURDE VERSCHLUCKT" }
+    if code == 6 { return "DER RIESE HAT DICH ZERSCHMETTERT" }
+    if code == 7 { return "DIE FALLEN DES TIEFENTEMPELS" }
+    "DU BIST GESTORBEN"
+}
+
+pub fn render_hud_game(mut g: Game, inp: Input) {
+    // Unterwasser-Tönung / Luftnot
+    if g.underwater {
+        let dark: f32 = clampf((25.0 - g.luft) / 25.0, 0.0, 0.7)
+        let alpha: u32 = (45.0 + dark * 110.0).to_u32()
+        let col: u32 = 0x0b364400 | (alpha & 0xff)
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, col)
+    }
+    if g.hit_flash > 0.0 {
+        let a: u32 = (g.hit_flash * 0.42 * 255.0).to_u32() & 0xff
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0xc0202000 | a)
+    }
+    // Crosshair
+    if g.ui == 0 && !g.steering {
+        cmd_rect(mut g.out, 478.0, 268.0, 4.0, 4.0, 0xffffffff)
+        cmd_rect(mut g.out, 479.5, 260.0, 1.0, 18.0, 0xffffff99)
+        cmd_rect(mut g.out, 471.0, 269.5, 18.0, 1.0, 0xffffff99)
+    }
+    // Überlebensbalken
+    if g.steering || g.ui == 0 {
+        draw_bar(mut g.out, 108.0, 24.0, 170.0, 12.0, g.leben / 100.0, COL_HEALTH)
+        draw_bar(mut g.out, 108.0, 48.0, 170.0, 12.0, g.nahrung / 100.0, COL_FOOD)
+        draw_bar(mut g.out, 108.0, 72.0, 170.0, 12.0, g.luft / 100.0, COL_AIR)
+        cmd_text(mut g.out, 24.0, 22.0, 14.0, COL_UI_TEXT, 0, "Leben")
+        cmd_text(mut g.out, 24.0, 46.0, 14.0, COL_UI_TEXT, 0, "Nahrung")
+        cmd_text(mut g.out, 24.0, 70.0, 14.0, COL_UI_TEXT, 0, "Luft")
+        cmd_text(mut g.out, 286.0, 22.0, 14.0, COL_UI_TEXT, 0, "${g.leben.to_u32()}")
+        cmd_text(mut g.out, 286.0, 46.0, 14.0, COL_UI_TEXT, 0, "${g.nahrung.to_u32()}")
+        cmd_text(mut g.out, 286.0, 70.0, 14.0, COL_UI_TEXT, 0, "${g.luft.to_u32()}")
+    }
+    // Tiefenanzeige
+    if g.ui == 0 || g.ui == 1 || g.ui == 2 {
+        let eye: V3 = player_eye(g)
+        let depth: f32 = clampf(SEA_LEVEL - eye.y, 0.0, 120.0)
+        let y0: f32 = 90.0
+        let y1: f32 = 470.0
+        cmd_rect(mut g.out, 24.0, y0, 2.0, y1 - y0, 0x9fb8c8cc)
+        for d in 0..7u32 {
+            let dd: f32 = d.to_f32() * 20.0
+            let yy: f32 = y0 + dd / 120.0 * (y1 - y0)
+            cmd_rect(mut g.out, 20.0, yy, 10.0, 1.0, 0x9fb8c8cc)
+            cmd_text(mut g.out, 34.0, yy - 7.0, 10.0, COL_UI_DIM, 0, "${dd.to_u32()}")
+        }
+        let floor_d: f32 = clampf(SEA_LEVEL - lake_floor_y(g.pos.x, g.pos.z), 0.0, 120.0)
+        let fy: f32 = y0 + floor_d / 120.0 * (y1 - y0)
+        cmd_rect(mut g.out, 18.0, fy, 14.0, y1 - fy + 2.0, 0x6b4a32cc)
+        let my: f32 = y0 + depth / 120.0 * (y1 - y0)
+        cmd_rect(mut g.out, 14.0, my - 6.0, 22.0, 12.0, 0xf0d040ff)
+        cmd_text(mut g.out, 40.0, my - 7.0, 11.0, 0xf0d040ff, 0, "${depth.to_u32()} m")
+    }
+    // Hotbar
+    if g.ui == 0 && !g.steering {
+        let x0: f32 = 306.0
+        let y: f32 = 472.0
+        for i in 0..6u32 {
+            let x: f32 = x0 + i.to_f32() * 58.0
+            draw_slot_box(mut g.out, x, y, 52.0, 52.0, i == g.hotbar_sel)
+            draw_slot_content(mut g.out, x, y, 52.0, 52.0, g.hotbar[i.to_u64()])
+            cmd_text(mut g.out, x + 4.0, y + 2.0, 11.0, COL_UI_DIM, 0, "${i + 1}")
+        }
+    }
+    // Prompt
+    if g.prompt.len() > 0 && g.ui == 0 {
+        let w: f32 = maxf(220.0, g.prompt.len().to_f32() * 9.0 + 28.0)
+        cmd_rect(mut g.out, 480.0 - w * 0.5, 424.0, w, 28.0, 0x000000bb)
+        cmd_text(mut g.out, 480.0, 430.0, 17.0, COL_UI_TEXT, 1, g.prompt)
+    }
+    // Toasts
+    let ti: u32 = 0
+    for t in g.toasts {
+        let y: f32 = 396.0 - ti.to_f32() * 21.0
+        cmd_text(mut g.out, 480.0, y, 15.0, 0xfff2c8ff, 1, t.text)
+        ti += 1
+        if ti >= 5 { break }
+    }
+    // Motorpanel, wenn anvisiert
+    if g.prompt_kind == 5 && g.ui == 0 {
+        draw_panel(mut g.out, 668.0, 36.0, 266.0, 156.0)
+        let title: str = if motor_complete(g) { "Motor läuft!" } else { "Motor-Reparatur" }
+        cmd_text(mut g.out, 680.0, 44.0, 16.0, COL_UI_TEXT, 0, title)
+        let ry: f32 = 74.0
+        let labels: Vec<str> = ["Eisen", "Gold", "Nyzerin", "Glyzerin", "Treibstoff"]
+        let values: Vec<f32> = [g.motor_eisen, g.motor_gold, g.motor_nyz, g.motor_gly, g.motor_fuel]
+        let needs: Vec<f32> = [MOTOR_EISEN, MOTOR_GOLD, MOTOR_NYZ, MOTOR_GLY, MOTOR_FUEL]
+        for i in 0..5u64 {
+            let v: f32 = values[i]
+            let n: f32 = needs[i]
+            let frac: f32 = if n > 0.0 { clampf(v / n, 0.0, 1.0) } else { 0.0 }
+            cmd_text(mut g.out, 680.0, ry, 12.0, COL_UI_TEXT, 0, labels[i])
+            draw_bar(mut g.out, 752.0, ry + 3.0, 118.0, 10.0, frac, 0x8fd0a0ff)
+            cmd_text(mut g.out, 878.0, ry, 11.0, COL_UI_DIM, 0, "${v.to_u32()}/${n.to_u32()}")
+            ry += 22.0
+        }
+    }
+    // Debug
+    if g.cheat_debug {
+        cmd_rect(mut g.out, 18.0, 100.0, 240.0, 110.0, 0x000000aa)
+        cmd_text(mut g.out, 24.0, 104.0, 12.0, 0xffe080ff, 0, "Pos ${g.pos.x.to_i32()} ${g.pos.y.to_i32()} ${g.pos.z.to_i32()}")
+        cmd_text(mut g.out, 24.0, 120.0, 12.0, 0xffe080ff, 0, "State ${g.pstate} Luft ${g.luft.to_u32()} Leben ${g.leben.to_u32()}")
+        cmd_text(mut g.out, 24.0, 136.0, 12.0, 0xffe080ff, 0, "Boot ${g.boat_offset.x.to_i32()} ${g.boat_offset.z.to_i32()} Yaw ${(g.boat_yaw * 57.3).to_i32()}")
+        cmd_text(mut g.out, 24.0, 152.0, 12.0, 0xffe080ff, 0, "Fische ${g.fish.len()} Haie ${g.sharks.len()}")
+        cmd_text(mut g.out, 24.0, 168.0, 12.0, 0xffe080ff, 0, "UI ${g.ui} Prompt ${g.prompt_kind}")
+    }
+    // Minimap
+    if g.ui == 0 {
+        let mx: f32 = 808.0
+        let my: f32 = 24.0
+        let ms: f32 = 140.0
+        cmd_rect(mut g.out, mx, my, ms, ms, 0x06141acc)
+        cmd_rect(mut g.out, mx, my, ms, 2.0, 0x9fb8c8aa)
+        cmd_rect(mut g.out, mx, my + ms - 2.0, ms, 2.0, 0x9fb8c8aa)
+        cmd_rect(mut g.out, mx, my, 2.0, ms, 0x9fb8c8aa)
+        cmd_rect(mut g.out, mx + ms - 2.0, my, 2.0, ms, 0x9fb8c8aa)
+        let cx: f32 = mx + ms * 0.5
+        let cy: f32 = my + ms * 0.5
+        cmd_line(mut g.out, cx - 3.0, cy - 6.0, cx, cy, 2.0, COL_WHITE)
+        cmd_line(mut g.out, cx + 3.0, cy - 6.0, cx, cy, 2.0, COL_WHITE)
+        let scale: f32 = 0.62
+        let cosy: f32 = std.f32.cos(g.yaw)
+        let siny: f32 = std.f32.sin(g.yaw)
+        // Boot
+        let bx: f32 = bc_x(g) - g.pos.x
+        let bz: f32 = bc_z(g) - g.pos.z
+        let bsx: f32 = bx * cosy - bz * siny
+        let bsy: f32 = bx * siny + bz * cosy
+        if bsx * bsx + bsy * bsy < 100.0 * 100.0 {
+            cmd_rect(mut g.out, cx + bsx * scale - 3.0, cy + bsy * scale - 3.0, 6.0, 6.0, 0xd8d070ff)
+        }
+        // nächster Hai
+        if g.sharks.len() > 0 {
+            let best: f32 = 1000000.0
+            let bi: u64 = 0
+            for i in 0..g.sharks.len() {
+                let dx: f32 = g.sharks[i].x - g.pos.x
+                let dz: f32 = g.sharks[i].z - g.pos.z
+                let d: f32 = dx * dx + dz * dz
+                if d < best { best = d; bi = i }
+            }
+            let s: Shark = g.sharks[bi]
+            let dx: f32 = s.x - g.pos.x
+            let dz: f32 = s.z - g.pos.z
+            let sx: f32 = dx * cosy - dz * siny
+            let sy: f32 = dx * siny + dz * cosy
+            if sx * sx + sy * sy < 100.0 * 100.0 {
+                cmd_rect(mut g.out, cx + sx * scale - 2.5, cy + sy * scale - 2.5, 5.0, 5.0, 0xff4030ff)
+            }
+        }
+        // Seemonster
+        let mdx: f32 = g.monster.x - g.pos.x
+        let mdz: f32 = g.monster.z - g.pos.z
+        let msx: f32 = mdx * cosy - mdz * siny
+        let msy: f32 = mdx * siny + mdz * cosy
+        if msx * msx + msy * msy < 100.0 * 100.0 {
+            cmd_rect(mut g.out, cx + msx * scale - 3.5, cy + msy * scale - 3.5, 7.0, 7.0, 0x50c070ff)
+        }
+        let bdx: f32 = g.boss.x - g.pos.x
+        let bdz: f32 = g.boss.z - g.pos.z
+        let bsx2: f32 = bdx * cosy - bdz * siny
+        let bsy2: f32 = bdx * siny + bdz * cosy
+        if bsx2 * bsx2 + bsy2 * bsy2 < 100.0 * 100.0 {
+            cmd_rect(mut g.out, cx + bsx2 * scale - 4.0, cy + bsy2 * scale - 4.0, 8.0, 8.0, 0xc050d0ff)
+        }
+        let gdx: f32 = g.giant.x - g.pos.x
+        let gdz: f32 = g.giant.z - g.pos.z
+        let gsx: f32 = gdx * cosy - gdz * siny
+        let gsy: f32 = gdx * siny + gdz * cosy
+        if gsx * gsx + gsy * gsy < 100.0 * 100.0 {
+            cmd_rect(mut g.out, cx + gsx * scale - 4.0, cy + gsy * scale - 4.0, 8.0, 8.0, 0x9060c0ff)
+        }
+        cmd_text(mut g.out, mx + 4.0, my + ms + 4.0, 10.0, COL_UI_DIM, 0, "Minimap (100 m)")
+    }
+    // Ertrinken
+    if g.drown_active && g.underwater {
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x30000000 | ((45.0 + std.f32.sin(g.time * 6.0) * 20.0).to_u32() & 0xff))
+        cmd_text(mut g.out, 480.0, 160.0, 26.0, 0xff5040ff, 1, "AUFTAUCHEN!")
+        cmd_text(mut g.out, 480.0, 196.0, 20.0, 0xffffffff, 1, "${std.f32.ceil(g.drown_timer).to_u32()}")
+    }
+    // Jumpscare-Flackern
+    if g.jump_timer > 0.0 {
+        let a: u32 = (g.jump_timer / 1.2 * 0.3 * 255.0).to_u32() & 0xff
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x20000000 | a)
+    }
+}
+
+pub fn bc_x(g: Game) -> f32 {
+    g.boat_center.x + g.boat_offset.x
+}
+
+pub fn bc_z(g: Game) -> f32 {
+    g.boat_center.z + g.boat_offset.z
+}
+
+pub fn draw_button(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, label: str) {
+    cmd_rect(mut b, x - 2.0, y - 2.0, w + 4.0, h + 4.0, COL_UI_BORDER)
+    cmd_rect(mut b, x, y, w, h, 0x1a3038ff)
+    cmd_text(mut b, x + w * 0.5, y + h * 0.5 - 9.0, 18.0, COL_UI_TEXT, 1, label)
+}
+
+pub fn render_overlay_ui(mut g: Game, inp: Input) {
+    // Inventar
+    if g.ui == 1 {
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x000000aa)
+        draw_panel(mut g.out, 200.0, 60.0, 560.0, 420.0)
+        cmd_text(mut g.out, 224.0, 74.0, 24.0, COL_UI_TEXT, 0, "Inventar")
+        cmd_text(mut g.out, 718.0, 76.0, 18.0, 0xff8080ff, 0, "X")
+        cmd_text(mut g.out, 560.0, 82.0, 14.0, 0xf0d060ff, 2, "Treibstoff: ${g.treibstoff.to_u32()} L")
+        for i in 0..12u32 {
+            let r = inv_slot_rect(i)
+            draw_slot_box(mut g.out, r.0, r.1, r.2, r.3, false)
+            draw_slot_content(mut g.out, r.0, r.1, r.2, r.3, g.inv[i.to_u64()])
+        }
+        cmd_text(mut g.out, 224.0, 312.0, 13.0, COL_UI_DIM, 0, "Schnellinventar (Klick: zurück ins Inventar)")
+        for i in 0..6u32 {
+            let r = hotbar_slot_rect(i)
+            draw_slot_box(mut g.out, r.0, r.1, r.2, r.3, false)
+            draw_slot_content(mut g.out, r.0, r.1, r.2, r.3, g.hotbar[i.to_u64()])
+        }
+        cmd_text(mut g.out, 224.0, 430.0, 13.0, COL_UI_DIM, 0, "Klick auf Inventar-Item: ins Schnellinventar · Tab/Esc: schließen")
+    }
+    // Werkbank
+    if g.ui == 2 {
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x000000aa)
+        draw_panel(mut g.out, 150.0, 40.0, 660.0, 470.0)
+        cmd_text(mut g.out, 174.0, 54.0, 24.0, COL_UI_TEXT, 0, "Werkbank")
+        cmd_text(mut g.out, 768.0, 56.0, 18.0, 0xff8080ff, 0, "X")
+        for i in 0..9u32 {
+            let r = craft_cell_rect(i)
+            draw_slot_box(mut g.out, r.0, r.1, r.2, r.3, false)
+            draw_slot_content(mut g.out, r.0, r.1, r.2, r.3, g.craft_cells[i.to_u64()])
+        }
+        // Pfeil
+        cmd_line(mut g.out, 462.0, 230.0, 508.0, 230.0, 3.0, COL_UI_BORDER)
+        let rr = craft_result_rect()
+        draw_slot_box(mut g.out, rr.0, rr.1, rr.2, rr.3, true)
+        let res_id: u8 = if g.craft_result != ITEM_NONE { g.craft_result } else { craft_current_result(g) }
+        if res_id != ITEM_NONE {
+            cmd_text(mut g.out, rr.0 + rr.2 * 0.5, rr.1 + 24.0, 20.0, COL_UI_TEXT, 1, item_short(res_id))
+            cmd_text(mut g.out, rr.0 + rr.2 * 0.5, rr.1 + 50.0, 11.0, COL_UI_DIM, 1, item_name(res_id))
+        }
+        cmd_text(mut g.out, 190.0, 314.0, 13.0, COL_UI_DIM, 0, "Rezept: 3 Eisen + 2 Holzplanken → Hammer")
+        for i in 0..12u32 {
+            let r = craft_inv_rect(i)
+            draw_slot_box(mut g.out, r.0, r.1, r.2, r.3, false)
+            draw_slot_content(mut g.out, r.0, r.1, r.2, r.3, g.inv[i.to_u64()])
+        }
+        cmd_text(mut g.out, 170.0, 488.0, 12.0, COL_UI_DIM, 0, "Klick: Item in Feld legen · Feld anklicken: zurück · Fass anklicken: zerlegen")
+    }
+    // Cheats
+    if g.ui == 3 {
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x000000aa)
+        draw_panel(mut g.out, 260.0, 40.0, 440.0, 486.0)
+        cmd_text(mut g.out, 284.0, 50.0, 20.0, COL_UI_TEXT, 0, "Cheats (L)")
+        let labels: Vec<str> = [
+            "1  Teleport: aufs Deck",
+            "2  Teleport: ans Steuer (Brücke)",
+            "3  Teleport: Tiefentempel, vor das Tor",
+            "4  Teleport: Tiefentempel, Labyrintheingang",
+            "5  Teleport: Tiefentempel, Schatzkammer",
+            if g.cheat_unendlich { "6  Unendlich Leben/Nahrung/Luft: AN" } else { "6  Unendlich Leben/Nahrung/Luft: aus" },
+            "7  +100 L Treibstoff",
+            "8  Motor sofort reparieren",
+            "9  Materialpaket + Hammer + 2 Fässer",
+            "10 Hai herbeirufen",
+            "11 Stalker erscheinen lassen",
+            "12 Sunkey erscheinen lassen",
+            "13 Boot in die Seemitte (Riese)",
+            "14 Boot ins Bossrevier",
+            "15 Schließen"
+        ]
+        for i in 0..15u32 {
+            let r = cheat_row_rect(i)
+            cmd_rect(mut g.out, r.0, r.1, r.2, r.3, 0x1a3038ff)
+            cmd_text(mut g.out, r.0 + 10.0, r.1 + 4.0, 13.0, COL_UI_TEXT, 0, labels[i.to_u64()])
+        }
+        cmd_text(mut g.out, 280.0, 500.0, 11.0, COL_UI_DIM, 0, "Klick eine Zeile · L oder Esc schließt das Menü")
+    }
+}
+
+pub fn render_state_screens(mut g: Game, inp: Input) {
+    if g.state == 0 {
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x08141cf4)
+        cmd_rect(mut g.out, 190.0, 96.0, 580.0, 2.0, 0x9fb8c880)
+        cmd_rect(mut g.out, 190.0, 426.0, 580.0, 2.0, 0x9fb8c880)
+        cmd_text(mut g.out, 480.0, 124.0, 58.0, 0xe8f0f2ff, 1, "DEEP IN THE DARK")
+        cmd_text(mut g.out, 480.0, 206.0, 17.0, 0x9fb8c8ff, 1, "Blood/WASM-Port · Gestrandet auf einem Boot vor den Klippen")
+        let r = menu_button_rect(0)
+        draw_button(mut g.out, r.0, r.1, r.2, r.3, "Neues Spiel")
+        cmd_text(mut g.out, 480.0, 352.0, 13.0, COL_UI_DIM, 1, "Maus: Umsehen · WASD: Bewegen · E: Interagieren · Tab: Inventar")
+        cmd_text(mut g.out, 480.0, 372.0, 13.0, COL_UI_DIM, 1, "C: Tauchen · Leertaste: Auftauchen/Springen · L: Cheats · Esc: Pause")
+        cmd_text(mut g.out, 480.0, 392.0, 13.0, COL_UI_DIM, 1, "Sammle Planken, Eisen, Gold, Nyzerin, Glyzerin und Treibstoff für den Motor.")
+        cmd_text(mut g.out, 480.0, 450.0, 12.0, 0x6f8792ff, 1, "WASM · Blood 0.0.23 · WebGL2-Renderer")
+    } else if g.state == 2 {
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x000000b4)
+        cmd_text(mut g.out, 480.0, 128.0, 44.0, COL_UI_TEXT, 1, "PAUSIERT")
+        let r0 = menu_button_rect(0)
+        draw_button(mut g.out, r0.0, r0.1, r0.2, r0.3, "Weiter")
+        let r1 = menu_button_rect(1)
+        draw_button(mut g.out, r1.0, r1.1, r1.2, r1.3, "Neustart")
+        let r2 = menu_button_rect(2)
+        draw_button(mut g.out, r2.0, r2.1, r2.2, r2.3, "Hauptmenü")
+        cmd_text(mut g.out, 480.0, 462.0, 12.0, COL_UI_DIM, 1, "Esc: Weiter")
+    } else if g.state == 3 {
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x140506ee)
+        cmd_text(mut g.out, 480.0, 138.0, 34.0, 0xff5040ff, 1, death_title(g.death_code))
+        let r0 = menu_button_rect(0)
+        draw_button(mut g.out, r0.0, r0.1, r0.2, r0.3, "Neustart")
+        let r1 = menu_button_rect(1)
+        draw_button(mut g.out, r1.0, r1.1, r1.2, r1.3, "Hauptmenü")
+        cmd_text(mut g.out, 480.0, 410.0, 13.0, COL_UI_DIM, 1, "Enter: Neustart · M: Hauptmenü")
+    } else if g.state == 4 {
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x000000ff)
+        if g.why_timer >= 5.0 {
+            let a: f32 = clampf((g.why_timer - 5.0) / 4.0, 0.0, 1.0)
+            let jx: f32 = std.f32.sin(g.time * 37.0) * 6.0
+            let jy: f32 = std.f32.cos(g.time * 29.0) * 4.0
+            let c: u32 = 0xff201000 | ((a * 255.0).to_u32() & 0xff)
+            cmd_text(mut g.out, 480.0 + jx, 214.0 + jy, 108.0, c, 1, "WHY?")
+        }
+    }
+}
