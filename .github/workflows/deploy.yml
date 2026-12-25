@@ -51,7 +51,7 @@ jobs:
         run: |
           set -o pipefail
           if ! npm run build > /tmp/build.log 2>&1; then
-            tail -60 /tmp/build.log | while IFS= read -r line; do echo "::error::$line"; done
+            tail -8 /tmp/build.log | while IFS= read -r line; do echo "::error::$line"; done
             cat /tmp/build.log
             exit 1
           fi
