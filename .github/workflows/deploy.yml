@@ -32,7 +32,13 @@ jobs:
           node-version: 22
           cache: npm
       - name: lld und Clang für WebAssembly installieren
-        run: sudo apt-get update && sudo apt-get install -y lld clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld clang
+          for v in 23 22; do
+            if apt-cache show "lld-$v" >/dev/null 2>&1; then sudo apt-get install -y "lld-$v"; fi
+            if apt-cache show "clang-$v" >/dev/null 2>&1; then sudo apt-get install -y "clang-$v"; fi
+          done
       - name: Blood 0.0.23 installieren
         run: |
           set -euo pipefail

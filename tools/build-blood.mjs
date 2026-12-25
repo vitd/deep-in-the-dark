@@ -13,16 +13,27 @@ const webSrc = join(root, 'blood', 'web');
 
 function findWasmLd() {
   if (process.env.BLOOD_WASM_LD && existsSync(process.env.BLOOD_WASM_LD)) return process.env.BLOOD_WASM_LD;
-  const candidates = ['/usr/bin/wasm-ld', '/usr/bin/wasm-ld-19', '/usr/local/bin/wasm-ld', join(root, '.tools', 'wasm-ld')];
-  for (const c of candidates) if (existsSync(c)) return c;
+  // Neueste Version bevorzugen (LLVM-Bitcode ist nicht abwärtskompatibel).
+  const versioned = [];
+  const add = (p, v) => { if (existsSync(p)) versioned.push({ p, v }); };
+  add('/usr/bin/wasm-ld', 0);
+  add('/usr/local/bin/wasm-ld', 0);
+  add(join(root, '.tools', 'wasm-ld'), 0);
   try {
-    for (const d of readdirSync('/usr/lib')) {
-      if (!d.startsWith('llvm-')) continue;
-      const p = `/usr/lib/${d}/bin/wasm-ld`;
-      if (existsSync(p)) return p;
+    for (const f of readdirSync('/usr/bin')) {
+      const m = /^wasm-ld-(\d+)$/.exec(f);
+      if (m) add('/usr/bin/' + f, Number(m[1]));
     }
   } catch {}
-  return null;
+  try {
+    for (const d of readdirSync('/usr/lib')) {
+      const m = /^llvm-(\d+)$/.exec(d);
+      if (m) add(`/usr/lib/${d}/bin/wasm-ld`, Number(m[1]));
+    }
+  } catch {}
+  if (!versioned.length) return null;
+  versioned.sort((a, b) => b.v - a.v);
+  return versioned[0].p;
 }
 
 const wasmLd = findWasmLd();
@@ -55,6 +66,7 @@ const res = spawnSync(
 );
 if (res.error) {
   console.error(`Blood konnte nicht gestartet werden (${blood}): ${res.error.message}`);
+  console.error('wasm-ld=' + wasmLd);
   console.error('PATH=' + (process.env.PATH || ''));
   process.exit(1);
 }
