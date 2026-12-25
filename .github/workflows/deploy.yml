@@ -31,8 +31,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: lld für WebAssembly installieren
-        run: sudo apt-get update && sudo apt-get install -y lld
+      - name: lld und Clang für WebAssembly installieren
+        run: sudo apt-get update && sudo apt-get install -y lld clang
       - name: Blood 0.0.23 installieren
         run: |
           set -euo pipefail
@@ -44,7 +44,15 @@ jobs:
           echo "/tmp/blood-install" >> "$GITHUB_PATH"
       - run: blood --version
       - run: npm ci
-      - run: npm run build
+      - name: Bauen
+        run: |
+          set -o pipefail
+          if ! npm run build > /tmp/build.log 2>&1; then
+            tail -60 /tmp/build.log | while IFS= read -r line; do echo "::error::$line"; done
+            cat /tmp/build.log
+            exit 1
+          fi
+          tail -20 /tmp/build.log
       - uses: actions/configure-pages@v5
         with:
           enablement: true
