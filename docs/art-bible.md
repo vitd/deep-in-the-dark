@@ -70,9 +70,12 @@ Körnung überall gleich groß wirkt:
 - Größe: Böden/Wände 256 px, Bauten 128 px; Nearest-Filter, keine
   Mipmaps.
 - Motiv: aus der Nähe als Material erkennbar (Fugen, Rost, Maserung,
-  Körner), aus der Ferne ruhig. Keine weichen Verläufe.
-- Kontrast: harte Kanten, begrenzte Palette je Textur, Dithering statt
-  Farbverlauf.
+  Körner), aus der Ferne ruhig. Keine weichen Verläufe. Jede Textur
+  trägt ein klar gegliedertes, wiederholbares Strukturmotiv
+  (Schichtungen, Risse, Adern, Planken, Nieten, Glyphen, Wellenbänder).
+- Kontrast: harte Kanten, begrenzte Palette je Textur mit kräftigeren
+  Farbakzenten (Türkis, Kupfer/Bernstein, Rostorange, Moosgrün, Gold),
+  Dithering statt Farbverlauf.
 - Erzeugung: lokal und deterministisch über `tools/gen-textures.mjs`
   (kein externer Download, keine Kundendateien nötig).
 

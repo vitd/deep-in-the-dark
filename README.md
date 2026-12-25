@@ -30,9 +30,10 @@ https://vitd.github.io/deep-in-the-dark/classic/ erreichbar.
   Minimap, Tiefenanzeige, Pause/Tod/Cheats) ist portiert. Die Spielwelt ist als
   **16-Bit-Voxelwelt** neu aufgebaut (gestuftes Voxel-Terrain, Klippen,
   Voxel-Boot, Voxel-Tiefentempel, versunkene Pagoden, Voxel-Wasser und
-  Staubpartikel in gedämpfter, bedrückender Farbstimmung); die vorhandenen GLB-
-  Modelle (Kreaturen, Fässer, Erze, Motor, Telefon, Sunkey & Co.) bleiben
-  erhalten. Intro-Video, Optionen/Laden, Touch-Steuerung und einige
+  Staubpartikel in bedrückender Farbstimmung). Alle Oberflächen nutzen die
+  überarbeiteten, stärker strukturierten und farbigeren Texturen als
+  Voxel-Texturatlas; die vorhandenen GLB-Modelle (Kreaturen, Fässer, Erze,
+  Motor, Telefon, Sunkey & Co.) bleiben erhalten. Intro-Video, Optionen/Laden, Touch-Steuerung und einige
   Animations-/Audio-Details der Urversion fehlen noch.
 
 ## Starten (Entwicklung)

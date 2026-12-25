@@ -151,24 +151,34 @@ void main() {
 const voxelVS = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
-layout(location=2) in vec3 aColor;
+layout(location=2) in vec4 aColor;
+layout(location=3) in vec2 aUv;
+layout(location=4) in float aMat;
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 out vec3 vNormal;
-out vec3 vColor;
+out vec4 vColor;
+out vec2 vUv;
+out float vMat;
 out vec3 vWorld;
 void main() {
   vec4 wp = uModel * vec4(aPos, 1.0);
   vWorld = wp.xyz;
   vNormal = normalize(mat3(uModel) * aNormal);
   vColor = aColor;
+  vUv = aUv;
+  vMat = aMat;
   gl_Position = uViewProj * wp;
 }`;
 const voxelFS = `#version 300 es
 precision highp float;
+precision highp sampler2DArray;
 in vec3 vNormal;
-in vec3 vColor;
+in vec4 vColor;
+in vec2 vUv;
+in float vMat;
 in vec3 vWorld;
+uniform sampler2DArray uTexArray;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform vec3 uSunDir;
@@ -182,8 +192,11 @@ void main() {
   float band = floor(ndl * 4.0 + 0.001) / 4.0;
   float fill = max(dot(n, normalize(vec3(-0.55, -0.15, -0.6))), 0.0);
   float fband = floor(fill * 3.0 + 0.001) / 3.0;
-  float light = 0.86 + 0.52 * band + 0.16 * fband;
-  vec3 col = vColor * light * uBrightness;
+  float light = 0.84 + 0.50 * band + 0.16 * fband;
+  vec3 tex = texture(uTexArray, vec3(vUv, floor(vMat + 0.5))).rgb;
+  vec3 tint = clamp(vColor.rgb * 2.0, 0.05, 1.45);
+  vec3 base = mix(vec3(0.90), tint, 0.32);
+  vec3 col = tex * base * mix(0.62, 1.0, vColor.a) * light * uBrightness;
   float dist = length(uCamPos - vWorld);
   float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
   col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
@@ -212,6 +225,7 @@ void main() {
 }`;
 const waterFS = `#version 300 es
 precision highp float;
+precision highp sampler2DArray;
 in vec3 vWorld;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
@@ -221,6 +235,7 @@ uniform float uTime;
 uniform vec2 uSeeMitte;
 uniform float uSeeRadius;
 uniform float uBrightness;
+uniform sampler2DArray uTexArray;
 out vec4 fragColor;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main() {
@@ -234,6 +249,8 @@ void main() {
   vec3 c1 = vec3(0.075, 0.225, 0.220);
   vec3 c2 = vec3(0.145, 0.340, 0.300);
   vec3 base = h < 0.55 ? mix(c0, c1, h / 0.55) : mix(c1, c2, (h - 0.55) / 0.45);
+  vec3 wt = texture(uTexArray, vec3(vWorld.xz * 0.045 + vec2(uTime * 0.006, -uTime * 0.004), 7.0)).rgb;
+  base = mix(base, wt * 1.15, 0.55);
   base *= 0.82 + 0.36 * hash(cellId + 7.3);
   float glint = hash(cellId * 1.37 + 11.0);
   if (glint > 0.92) base = mix(base, vec3(0.46, 0.58, 0.52), 0.45);
@@ -340,7 +357,7 @@ void main() {
 }`;
 
 const meshProg = makeProgram(meshVS, meshFS, ['aPos', 'aNormal', 'aUv']);
-const voxelProg = makeProgram(voxelVS, voxelFS, ['aPos', 'aNormal', 'aColor']);
+const voxelProg = makeProgram(voxelVS, voxelFS, ['aPos', 'aNormal', 'aColor', 'aUv', 'aMat']);
 const waterProg = makeProgram(waterVS, waterFS, ['aPos']);
 const postProg = makeProgram(postVS, postFS, ['aPos']);
 
@@ -428,14 +445,19 @@ function uploadVoxelMesh(verts) {
   const vbo = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
   gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+  // pos3, normal3, color4(rgb + AO), uv2, mat1 -> 13 floats = 52 bytes
   gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 52, 0);
   gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 52, 12);
   gl.enableVertexAttribArray(2);
-  gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 52, 24);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 52, 40);
+  gl.enableVertexAttribArray(4);
+  gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 52, 48);
   gl.bindVertexArray(null);
-  return { vao, vbo, count: verts.length / 9 };
+  return { vao, vbo, count: verts.length / 13 };
 }
 const chunkMeshes = new Map();
 function storeChunkMesh(id, mesh) {
@@ -688,11 +710,7 @@ async function boot() {
   wasmFrame.ui = () => e.ditd_ui(state);
 
   // Assets parallel laden
-  const texPromises = Promise.all([
-    loadTexture(ASSET_BASE + 'textures/water.png'),
-    loadTexture(ASSET_BASE + 'textures/sand.png'),
-    loadTexture(ASSET_BASE + 'textures/rock.png'),
-  ]).then(([w, s, r]) => { waterTex = w; sandTex = s; rockTex = r; });
+  const texPromises = loadVoxelTextures().then((t) => { voxelTexArray = t; });
   const modelPromises = Object.entries(MODEL_FILES).map(async ([id, file]) => {
     try {
       models[id] = await loadGlb(gl, ASSET_BASE + 'models/' + file);
@@ -743,20 +761,107 @@ function paletteRGB(palette) {
   return { pr, pg, pb };
 }
 
-function buildVoxelMesh(origin, cell, dimsX, dimsY, dimsZ, palette, voxels) {
+// Texturschichten der 2D-Array-Textur (Reihenfolge = TEX_NAMES beim Laden)
+const TEX = { stone: 0, rock: 1, temple: 2, sand: 3, plank: 4, boatWall: 5, door: 6, water: 7, caustic: 8 };
+const TEX_NAMES = ['stone.png', 'rock.png', 'temple.png', 'sand.png', 'plank.png', 'boat-wall.png', 'door.png', 'water.png', 'caustic.png'];
+const PAL_LAYER = new Uint8Array([
+  1, // 0 leer
+  1, // 1 abyss -> rock
+  1, // 2 dark rock -> rock
+  0, // 3 stone
+  3, // 4 sand
+  1, // 5 cliff dark -> rock
+  0, // 6 cliff mid -> stone
+  0, // 7 cliff light -> stone
+  0, // 8 moss -> stone
+  2, // 9 temple dark
+  2, // 10 temple mid
+  2, // 11 temple light
+  2, // 12 temple moss
+  5, // 13 rust/barnacle -> boat-wall
+  2, // 14 glow stone -> temple
+  0, // 15
+  5, // 16 hull pale -> boat-wall
+  5, // 17 hull dark -> boat-wall
+  4, // 18 wood mid -> plank
+  4, // 19 wood dark -> plank
+  4, // 20 wood light -> plank
+  5, // 21 metal -> boat-wall
+  5, // 22 metal rust -> boat-wall
+  5, // 23 copper -> boat-wall
+  7, // 24 glass -> water
+  6, // 25 lamp -> door
+  4, // 26 canvas -> plank
+  2, // 27 pagoda stone -> temple
+  2, // 28 pagoda moss -> temple
+  1, // 29 dust -> rock
+  1, // 30 deep shadow -> rock
+  0, // 31 pale -> stone
+]);
+let voxelTexArray = null;
+
+async function loadVoxelTextures() {
+  const SIZE = 256;
+  const dataLayers = [];
+  for (const name of TEX_NAMES) {
+    const c = document.createElement('canvas');
+    c.width = SIZE; c.height = SIZE;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = false;
+    let ok = false;
+    try {
+      const img = new Image();
+      img.src = ASSET_BASE + 'textures/' + name;
+      await img.decode();
+      ctx.drawImage(img, 0, 0, SIZE, SIZE);
+      ok = true;
+    } catch (e) {
+      console.warn('texture failed', name, e);
+    }
+    if (!ok) {
+      ctx.fillStyle = '#6a6a5a'; ctx.fillRect(0, 0, SIZE, SIZE);
+      ctx.fillStyle = '#4a4a40';
+      for (let y = 0; y < SIZE; y += 16) for (let x = 0; x < SIZE; x += 16) if (((x + y) >> 4) & 1) ctx.fillRect(x, y, 16, 16);
+    }
+    dataLayers.push(new Uint8Array(ctx.getImageData(0, 0, SIZE, SIZE).data.buffer));
+  }
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, SIZE, SIZE, dataLayers.length);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  for (let i = 0; i < dataLayers.length; i++) {
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, SIZE, SIZE, 1, gl.RGBA, gl.UNSIGNED_BYTE, dataLayers[i]);
+  }
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+  return tex;
+}
+
+function buildVoxelMesh(origin, cell, dimsX, dimsY, dimsZ, palette, voxels, tileMeters) {
   const { pr, pg, pb } = paletteRGB(palette);
-  const layer = dimsX * dimsY;
   const solid = (x, y, z) => {
     if (x < 0 || y < 0 || z < 0 || x >= dimsX || y >= dimsY || z >= dimsZ) return 0;
     return voxels[x + dimsX * (y + dimsY * z)] !== 0 ? 1 : 0;
   };
   const v = [];
+  const pushVertex = (corners, ci, nx, ny, nz, mat) => {
+    const c = ci * 9;
+    v.push(corners[c], corners[c + 1], corners[c + 2],
+      nx, ny, nz,
+      corners[c + 3], corners[c + 4], corners[c + 5], corners[c + 6],
+      corners[c + 7], corners[c + 8], mat);
+  };
   for (let z = 0; z < dimsZ; z++) {
     for (let y = 0; y < dimsY; y++) {
       for (let x = 0; x < dimsX; x++) {
         const vi = voxels[x + dimsX * (y + dimsY * z)];
         if (!vi) continue;
         const r0 = pr[vi] || 0, g0 = pg[vi] || 0, b0 = pb[vi] || 0;
+        const mat = PAL_LAYER[vi] || 0;
+        const tile = Math.max(0.25, tileMeters || 2.0);
         const cx = origin[0] + (x + 0.5) * cell;
         const cy = origin[1] + (y + 0.5) * cell;
         const cz = origin[2] + (z + 0.5) * cell;
@@ -776,14 +881,15 @@ function buildVoxelMesh(origin, cell, dimsX, dimsY, dimsZ, palette, voxels) {
             const px = cx + (nx + ax * sa + bxv * sb) * 0.5 * cell;
             const py = cy + (ny + ay * sa + byv * sb) * 0.5 * cell;
             const pz = cz + (nz + az * sa + bzv * sb) * 0.5 * cell;
-            corners.push(px, py, pz, r0 * fac, g0 * fac, b0 * fac);
+            // Welt-/Chunk-basierte UVs: Texturen laufen über die Fläche
+            // hinweg statt auf jedem 0,5-m-Voxel neu zu starten.
+            let u, vv;
+            if (nx !== 0) { u = pz / tile; vv = py / tile; }
+            else if (ny !== 0) { u = px / tile; vv = pz / tile; }
+            else { u = px / tile; vv = py / tile; }
+            corners.push(px, py, pz, r0, g0, b0, fac, u, vv);
           }
-          for (const ci of QUAD_TRI) {
-            const c = ci * 6;
-            v.push(corners[c], corners[c + 1], corners[c + 2],
-              nx, ny, nz,
-              corners[c + 3], corners[c + 4], corners[c + 5]);
-          }
+          for (const ci of QUAD_TRI) pushVertex(corners, ci, nx, ny, nz, mat);
         }
       }
     }
@@ -791,7 +897,7 @@ function buildVoxelMesh(origin, cell, dimsX, dimsY, dimsZ, palette, voxels) {
   return uploadVoxelMesh(new Float32Array(v));
 }
 
-function buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, data) {
+function buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, data, tileMeters) {
   const { pr, pg, pb } = paletteRGB(palette);
   const n = dimsX * dimsZ;
   const levels = new Uint8Array(n);
@@ -805,13 +911,12 @@ function buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, dat
     return levels[x + dimsX * z] * heightStep;
   };
   const v = [];
-  const pushTri = (corners, nx, ny, nz) => {
-    for (const ci of QUAD_TRI) {
-      const c = ci * 6;
-      v.push(corners[c], corners[c + 1], corners[c + 2],
-        nx, ny, nz,
-        corners[c + 3], corners[c + 4], corners[c + 5]);
-    }
+  const pushVertex = (corners, ci, nx, ny, nz, mat) => {
+    const c = ci * 9;
+    v.push(corners[c], corners[c + 1], corners[c + 2],
+      nx, ny, nz,
+      corners[c + 3], corners[c + 4], corners[c + 5], corners[c + 6],
+      corners[c + 7], corners[c + 8], mat);
   };
   for (let z = 0; z < dimsZ; z++) {
     for (let x = 0; x < dimsX; x++) {
@@ -820,8 +925,9 @@ function buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, dat
       if (!hl) continue;
       const mat = mats[i];
       const r0 = pr[mat] || 0, g0 = pg[mat] || 0, b0 = pb[mat] || 0;
+      const tile = Math.max(0.5, tileMeters || 8.0);
       const vh = (((x * 73856093) ^ (z * 19349663)) >>> 0) / 4294967296;
-      const topFac = 0.82 + 0.28 * vh;
+      const topFac = 0.88 + 0.18 * vh;
       const myH = hl * heightStep;
       const yTop = origin[1] + myH;
       const x0 = origin[0] + x * cell, x1 = x0 + cell;
@@ -838,9 +944,12 @@ function buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, dat
         const fac = VOXEL_AO[aoIdx];
         const px = sx < 0 ? x0 : x1;
         const pz = sz < 0 ? z0 : z1;
-        top.push(px, yTop, pz, r0 * fac * topFac, g0 * fac * topFac, b0 * fac * topFac);
+        const u = px / tile;
+        const vv = pz / tile;
+        top.push(px, yTop, pz, r0 * topFac, g0 * topFac, b0 * topFac, fac, u, vv);
       }
-      pushTri(top, 0, 1, 0);
+      const matLayer = PAL_LAYER[mat] || 0;
+      for (const ci of QUAD_TRI) pushVertex(top, ci, 0, 1, 0, matLayer);
       // Side quads against lower neighbours, split into vertical bands
       const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
       for (const [dx, dz] of dirs) {
@@ -858,8 +967,6 @@ function buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, dat
           p1 = [x1, ez];
         }
         const nx = dx, ny = 0, nz = dz;
-        // Klippenseiten bestehen aus Gesteinsschichten, nicht aus der
-        // Moos-/Sandfarbe der Oberseite.
         let sideMat = mat;
         if (mat === 1) sideMat = 30;
         else if (mat === 2) sideMat = 2;
@@ -870,22 +977,25 @@ function buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, dat
         else if (mat === 7) sideMat = 6;
         else if (mat === 8) sideMat = 6;
         else if (mat === 30) sideMat = 30;
-        const sr0 = (pr[sideMat] || 0) * (0.78 + 0.34 * vh);
-        const sg0 = (pg[sideMat] || 0) * (0.78 + 0.34 * vh);
-        const sb0 = (pb[sideMat] || 0) * (0.78 + 0.34 * vh);
+        const sideLayer = PAL_LAYER[sideMat] || 0;
+        const vf = 0.88 + 0.26 * vh;
+        const sr0 = (pr[sideMat] || 0) * vf;
+        const sg0 = (pg[sideMat] || 0) * vf;
+        const sb0 = (pb[sideMat] || 0) * vf;
         for (let ya = y0; ya < yTop - 1e-5; ya += CLIFF_BAND) {
           const yb = Math.min(ya + CLIFF_BAND, yTop);
           const bandIdx = Math.floor((ya - origin[1]) / CLIFF_BAND + 1e-4);
-          const alt = (bandIdx & 1) ? 0.68 : 1.0;
-          const fac = 0.62 * alt;
-          const sr = sr0 * fac, sg = sg0 * fac, sb = sb0 * fac;
+          const alt = (bandIdx & 1) ? 0.70 : 1.0;
+          const horiz0 = dx !== 0 ? p0[1] : p0[0];
+          const horiz1 = dx !== 0 ? p1[1] : p1[0];
+          const u0 = horiz0 / tile, u1 = horiz1 / tile;
           const quad = [
-            p0[0], ya, p0[1], sr, sg, sb,
-            p1[0], ya, p1[1], sr, sg, sb,
-            p1[0], yb, p1[1], sr, sg, sb,
-            p0[0], yb, p0[1], sr, sg, sb,
+            p0[0], ya, p0[1], sr0, sg0, sb0, alt, u0, ya / tile,
+            p1[0], ya, p1[1], sr0, sg0, sb0, alt, u1, ya / tile,
+            p1[0], yb, p1[1], sr0, sg0, sb0, alt, u1, yb / tile,
+            p0[0], yb, p0[1], sr0, sg0, sb0, alt, u0, yb / tile,
           ];
-          pushTri(quad, nx, ny, nz);
+          for (const ci of QUAD_TRI) pushVertex(quad, ci, nx, ny, nz, sideLayer);
         }
       }
     }
@@ -947,7 +1057,8 @@ function parseAndRender(buf) {
       const count = dimsX * dimsY * dimsZ;
       const voxels = new Uint8Array(buf.buffer, buf.byteOffset + o, count);
       o += count;
-      storeChunkMesh(id, buildVoxelMesh(origin, cell, dimsX, dimsY, dimsZ, palette, voxels));
+      const tile = id === 4 ? 6.0 : 2.0;
+      storeChunkMesh(id, buildVoxelMesh(origin, cell, dimsX, dimsY, dimsZ, palette, voxels, tile));
     } else if (op === 10) {
       const id = dv.getUint32(o, true);
       const pos = [dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true), dv.getFloat32(o + 12, true)];
@@ -966,7 +1077,8 @@ function parseAndRender(buf) {
       const count = dimsX * dimsZ * 2;
       const data = new Uint8Array(buf.buffer, buf.byteOffset + o, count);
       o += count;
-      storeChunkMesh(id, buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, data));
+      const tile = id === 1 ? 48.0 : 8.0;
+      storeChunkMesh(id, buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, data, tile));
     } else if (op === 3) {
       const color = dv.getUint32(o, true); o += 4;
       const pos = [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true)];
@@ -1051,6 +1163,9 @@ function render3D(env, cam, boxes, drawModels, drawChunks) {
     gl.uniform3f(voxelProg.u.uSunDir, SUN[0], SUN[1], SUN[2]);
     gl.uniform1f(voxelProg.u.uBrightness, brightness);
     gl.uniform3f(voxelProg.u.uCamPos, cam.eye[0], cam.eye[1], cam.eye[2]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, voxelTexArray);
+    gl.uniform1i(voxelProg.u.uTexArray, 0);
     gl.disable(gl.CULL_FACE);
     for (const dc of drawChunks) {
       const mesh = chunkMeshes.get(dc.id);
@@ -1152,6 +1267,9 @@ function render3D(env, cam, boxes, drawModels, drawChunks) {
   gl.uniform2f(waterProg.u.uSeeMitte, env.cx, env.cz);
   gl.uniform1f(waterProg.u.uSeeRadius, env.radius);
   gl.uniform1f(waterProg.u.uBrightness, brightness);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, voxelTexArray);
+  gl.uniform1i(waterProg.u.uTexArray, 0);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
