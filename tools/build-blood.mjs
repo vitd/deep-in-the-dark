@@ -53,7 +53,15 @@ const res = spawnSync(
   ['build', 'ditd.main', '--release', '--target', 'wasm32-unknown-unknown', '--emit', 'cdylib', '-o', outWasm],
   { cwd: root, stdio: 'inherit', env: { ...process.env, BLOOD_WASM_LD: wasmLd } },
 );
-if (res.status !== 0) process.exit(res.status ?? 1);
+if (res.error) {
+  console.error(`Blood konnte nicht gestartet werden (${blood}): ${res.error.message}`);
+  console.error('PATH=' + (process.env.PATH || ''));
+  process.exit(1);
+}
+if (res.status !== 0) {
+  console.error(`blood build fehlgeschlagen: status=${res.status} signal=${res.signal || 'none'}`);
+  process.exit(res.status || 1);
+}
 
 for (const f of readdirSync(webSrc)) {
   cpSync(join(webSrc, f), join(dist, f), { recursive: true });

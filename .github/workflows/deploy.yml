@@ -42,8 +42,10 @@ jobs:
           (cd /tmp && grep '  blood-0.0.23-linux-x86_64.tar.gz$' SHA256SUMS.txt | sha256sum -c -)
           tar -xzf /tmp/blood-0.0.23-linux-x86_64.tar.gz -C /tmp/blood-install
           echo "/tmp/blood-install" >> "$GITHUB_PATH"
-      - run: blood --version
-      - run: npm ci
+      - name: Blood prüfen
+        run: |
+          command -v blood
+          blood --version
       - name: Bauen
         run: |
           set -o pipefail
