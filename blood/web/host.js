@@ -136,7 +136,9 @@ void main() {
   vec3 lightDir = normalize(uSunDir);
   float ndl = max(dot(n, lightDir), 0.0);
   float band = floor(ndl * 4.0) / 4.0;
-  float light = 0.52 + band * 0.72;
+  float fill = max(dot(n, normalize(vec3(-0.55, -0.15, -0.6))), 0.0);
+  float fband = floor(fill * 3.0) / 3.0;
+  float light = 0.78 + band * 0.62 + fband * 0.15;
   vec3 col = base * light * uBrightness;
   col = mix(col, base * (1.0 + uEmissive), clamp(uEmissive, 0.0, 1.0));
   float dist = length(uCamPos - vWorld);
@@ -146,83 +148,42 @@ void main() {
   fragColor = vec4(col, alpha);
 }`;
 
-const envVS = `#version 300 es
+const voxelVS = `#version 300 es
 layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aColor;
 uniform mat4 uViewProj;
-uniform vec3 uCenter;
-uniform float uScale;
-uniform int uMode;
-uniform float uRadius;
-uniform float uShelf;
-uniform float uDepth;
-uniform float uSea;
+uniform mat4 uModel;
+out vec3 vNormal;
+out vec3 vColor;
 out vec3 vWorld;
-out float vRelief;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
-}
-float relief(vec2 p) {
-  float r = noise(p * 0.03) ;
-  float ridge = 1.0 - abs(noise(p * 0.09 + 7.0) * 2.0 - 1.0);
-  float hill = noise(p * 0.2 + 3.0);
-  return ridge * ridge * 0.6 + hill * 0.32 + noise(p * 0.5) * 0.09 * (0.3 + r * 1.3);
-}
 void main() {
-  vec3 p = aPos;
-  if (uMode == 0) {
-    // Seabed grid in local [-0.5, 0.5]
-    vec2 wxz = uCenter.xz + p.xz * uScale;
-    float r = length(wxz - uCenter.xz);
-    float bowl = uRadius - uShelf;
-    float base = -12.0;
-    if (r < bowl) {
-      float t = r / bowl;
-      base = -12.0 + (-uDepth + 12.0) * (1.0 - t * t);
-    }
-    float amp = clamp((-base - 4.0) * 0.55, 1.2, 34.0);
-    float rel = relief(wxz);
-    float y = min(base + rel * amp, uSea - 6.0);
-    vRelief = rel;
-    vWorld = vec3(wxz.x, y, wxz.y);
-    gl_Position = uViewProj * vec4(vWorld, 1.0);
-  } else {
-    // Cliff ring: aPos.x = angle (0..1), aPos.y = height factor, aPos.z = side (inner/outer)
-    float ang = p.x * 6.2831853;
-    float h = p.y;
-    float rr = uRadius + 12.0 - h * 55.0 + sin(ang * 17.0) * 9.0 + sin(h * 11.0 + ang * 5.0) * 7.0;
-    float y = mix(-24.0, 190.0, h);
-    vWorld = vec3(uCenter.x + cos(ang) * rr, y, uCenter.z + sin(ang) * rr);
-    vRelief = h;
-    gl_Position = uViewProj * vec4(vWorld, 1.0);
-  }
+  vec4 wp = uModel * vec4(aPos, 1.0);
+  vWorld = wp.xyz;
+  vNormal = normalize(mat3(uModel) * aNormal);
+  vColor = aColor;
+  gl_Position = uViewProj * wp;
 }`;
-const envFS = `#version 300 es
+const voxelFS = `#version 300 es
 precision highp float;
-precision highp int;
+in vec3 vNormal;
+in vec3 vColor;
 in vec3 vWorld;
-in float vRelief;
-uniform sampler2D uTex;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform vec3 uSunDir;
-uniform vec3 uCamPos;
-uniform int uMode;
 uniform float uBrightness;
+uniform vec3 uCamPos;
 out vec4 fragColor;
 void main() {
-  vec3 col;
-  if (uMode == 0) {
-    vec3 sand = texture(uTex, vWorld.xz * 0.045).rgb * vec3(0.92, 0.84, 0.68);
-    vec3 rock = texture(uTex, vWorld.xz * 0.11 + 0.3).rgb * vec3(0.46, 0.5, 0.54);
-    col = mix(sand, rock, clamp(vRelief * 0.9, 0.0, 1.0));
-  } else {
-    vec3 rock = texture(uTex, vec2(vWorld.x * 0.018, vWorld.y * 0.05)).rgb;
-    col = rock * vec3(0.45, 0.5, 0.55);
-  }
-  col *= uBrightness;
+  vec3 n = normalize(vNormal);
+  vec3 lightDir = normalize(uSunDir);
+  float ndl = max(dot(n, lightDir), 0.0);
+  float band = floor(ndl * 4.0 + 0.001) / 4.0;
+  float fill = max(dot(n, normalize(vec3(-0.55, -0.15, -0.6))), 0.0);
+  float fband = floor(fill * 3.0 + 0.001) / 3.0;
+  float light = 0.86 + 0.52 * band + 0.16 * fband;
+  vec3 col = vColor * light * uBrightness;
   float dist = length(uCamPos - vWorld);
   float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
   col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
@@ -241,7 +202,7 @@ float waveHeight(vec2 p, float t) {
   h += 0.08 * sin(dot(vec2(-0.4, 0.9), p) * 0.5 + t * 1.6);
   h += 0.045 * sin(dot(vec2(0.7, -0.7), p) * 0.9 + t * 2.3);
   h += 0.02 * sin(dot(vec2(0.2, 1.0), p) * 1.7 + t * 3.1);
-  return h;
+  return floor(h * 6.0) / 6.0;
 }
 void main() {
   vec4 wp = uModel * vec4(aPos, 1.0);
@@ -252,7 +213,6 @@ void main() {
 const waterFS = `#version 300 es
 precision highp float;
 in vec3 vWorld;
-uniform sampler2D uTex;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform vec3 uSunDir;
@@ -262,35 +222,41 @@ uniform vec2 uSeeMitte;
 uniform float uSeeRadius;
 uniform float uBrightness;
 out vec4 fragColor;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main() {
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (!gl_FrontFacing) n = -n;
-  float light = clamp(dot(n, normalize(uSunDir)), 0.0, 1.0);
-  light = floor(light * 4.0) / 4.0;
+  float ndl = max(dot(n, normalize(uSunDir)), 0.0);
+  float light = floor(ndl * 4.0 + 0.001) / 4.0;
+  vec2 cellId = floor(vWorld.xz / 20.0);
+  float h = hash(cellId);
+  vec3 c0 = vec3(0.040, 0.135, 0.140);
+  vec3 c1 = vec3(0.075, 0.225, 0.220);
+  vec3 c2 = vec3(0.145, 0.340, 0.300);
+  vec3 base = h < 0.55 ? mix(c0, c1, h / 0.55) : mix(c1, c2, (h - 0.55) / 0.45);
+  base *= 0.82 + 0.36 * hash(cellId + 7.3);
+  float glint = hash(cellId * 1.37 + 11.0);
+  if (glint > 0.92) base = mix(base, vec3(0.46, 0.58, 0.52), 0.45);
   vec3 viewDir = normalize(uCamPos - vWorld);
-  float fres = pow(1.0 - abs(dot(viewDir, n)), 2.0);
-  fres = floor(fres * 3.0) / 3.0;
-  vec3 deep = vec3(0.078, 0.259, 0.31);
-  vec3 shallow = vec3(0.247, 0.541, 0.588);
-  vec3 col = mix(deep, shallow, light * 0.7 + fres * 0.3);
-  vec2 uv1 = vWorld.xz * 0.12 + vec2(uTime * 0.015, uTime * 0.009);
-  vec2 uv2 = vWorld.xz * 0.055 - vec2(uTime * 0.007, uTime * 0.011);
-  vec3 tex = mix(texture(uTex, uv1).rgb, texture(uTex, uv2).rgb, 0.5);
-  col = mix(col, tex * (0.55 + light * 0.6), 0.5);
+  float fres = floor(pow(1.0 - abs(dot(viewDir, n)), 2.0) * 3.0) / 3.0;
+  vec3 col = base * (0.52 + 0.56 * light) + base * fres * 0.22;
+  float distC = length(vWorld.xz - uSeeMitte);
+  float shore = smoothstep(uSeeRadius - 40.0, uSeeRadius - 2.0, distC);
+  float foamCell = hash(floor(vWorld.xz / 7.0) + 3.7);
+  float foam = shore * step(0.84, foamCell);
+  col = mix(col, vec3(0.60, 0.72, 0.66), foam * 0.55);
   float dist = length(uCamPos - vWorld);
   float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
   col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
   col *= mix(1.0, uBrightness, 0.5);
   float alpha = 0.86;
   if (!gl_FrontFacing) {
-    col = mix(col, vec3(0.55, 0.8, 0.85), 0.25);
+    col = mix(col, vec3(0.20, 0.36, 0.38), 0.25);
     alpha = 0.4;
   } else {
-    // near shore foamy / shallow is more transparent
-    float shore = smoothstep(uSeeRadius - 40.0, uSeeRadius - 2.0, length(vWorld.xz - uSeeMitte));
-    float depthMix = clamp((length(vWorld.xz - uSeeMitte) - (uSeeRadius - 150.0)) / 150.0, 0.0, 1.0);
+    float depthMix = clamp((distC - (uSeeRadius - 150.0)) / 150.0, 0.0, 1.0);
     alpha = mix(0.45, 0.97, depthMix);
-    col = mix(col, vec3(0.9, 0.96, 0.98), shore * 0.55);
+    col = mix(col, vec3(0.45, 0.58, 0.56), shore * 0.32 * (1.0 - foam));
   }
   fragColor = vec4(col, alpha);
 }`;
@@ -361,6 +327,7 @@ void main() {
   } else {
     color = texture(tDiffuse, centered).rgb;
   }
+  color = mix(color, color * vec3(0.92, 1.03, 0.98) + vec3(0.0, 0.006, 0.006), 0.35);
   if (uLevels > 0.5) {
     float d = 0.0;
     if (uDither > 0.5) d = (bayer4(gl_FragCoord.xy) - 0.5) / uLevels;
@@ -373,7 +340,7 @@ void main() {
 }`;
 
 const meshProg = makeProgram(meshVS, meshFS, ['aPos', 'aNormal', 'aUv']);
-const envProg = makeProgram(envVS, envFS, ['aPos']);
+const voxelProg = makeProgram(voxelVS, voxelFS, ['aPos', 'aNormal', 'aColor']);
 const waterProg = makeProgram(waterVS, waterFS, ['aPos']);
 const postProg = makeProgram(postVS, postFS, ['aPos']);
 
@@ -455,40 +422,32 @@ function makePlaneGrid(n) {
   gl.bindVertexArray(null);
   return { vao, count: idx.length };
 }
-function makeCliffRing(seg, rows) {
-  const verts = [];
-  const idx = [];
-  for (let r = 0; r <= rows; r++) {
-    for (let s = 0; s <= seg; s++) {
-      verts.push(s / seg, r / rows, 0);
-    }
-  }
-  for (let r = 0; r < rows; r++) {
-    for (let s = 0; s < seg; s++) {
-      const a = r * (seg + 1) + s;
-      const b = a + 1;
-      const c = a + (seg + 1);
-      const d = c + 1;
-      idx.push(a, b, c, b, d, c);
-    }
-  }
+function uploadVoxelMesh(verts) {
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   const vbo = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
-  const ibo = gl.createBuffer();
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24);
   gl.bindVertexArray(null);
-  return { vao, count: idx.length };
+  return { vao, vbo, count: verts.length / 9 };
+}
+const chunkMeshes = new Map();
+function storeChunkMesh(id, mesh) {
+  const old = chunkMeshes.get(id);
+  if (old) {
+    gl.deleteVertexArray(old.vao);
+    gl.deleteBuffer(old.vbo);
+  }
+  chunkMeshes.set(id, mesh);
 }
 const cubeMesh = makeCube();
-const seabedMesh = makePlaneGrid(150);
-const waterMesh = makePlaneGrid(160);
-const cliffMesh = makeCliffRing(160, 8);
+const waterMesh = makePlaneGrid(128);
 
 // fullscreen quad for post
 const postVao = gl.createVertexArray();
@@ -761,6 +720,189 @@ function cssColor(c) {
   return `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a})`;
 }
 
+const VOXEL_FACES = [
+  { n: [1, 0, 0], a: [0, 1, 0], b: [0, 0, 1] },
+  { n: [-1, 0, 0], a: [0, 1, 0], b: [0, 0, 1] },
+  { n: [0, 1, 0], a: [1, 0, 0], b: [0, 0, 1] },
+  { n: [0, -1, 0], a: [1, 0, 0], b: [0, 0, 1] },
+  { n: [0, 0, 1], a: [1, 0, 0], b: [0, 1, 0] },
+  { n: [0, 0, -1], a: [1, 0, 0], b: [0, 1, 0] },
+];
+const VOXEL_AO = [0.55, 0.72, 0.86, 1.0];
+const QUAD_SIGNS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+const QUAD_TRI = [0, 1, 2, 0, 2, 3];
+const CLIFF_BAND = 7.0;
+
+function paletteRGB(palette) {
+  const n = palette.length;
+  const pr = new Float32Array(n), pg = new Float32Array(n), pb = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const [r, g, b] = decodeColor(palette[i]);
+    pr[i] = r; pg[i] = g; pb[i] = b;
+  }
+  return { pr, pg, pb };
+}
+
+function buildVoxelMesh(origin, cell, dimsX, dimsY, dimsZ, palette, voxels) {
+  const { pr, pg, pb } = paletteRGB(palette);
+  const layer = dimsX * dimsY;
+  const solid = (x, y, z) => {
+    if (x < 0 || y < 0 || z < 0 || x >= dimsX || y >= dimsY || z >= dimsZ) return 0;
+    return voxels[x + dimsX * (y + dimsY * z)] !== 0 ? 1 : 0;
+  };
+  const v = [];
+  for (let z = 0; z < dimsZ; z++) {
+    for (let y = 0; y < dimsY; y++) {
+      for (let x = 0; x < dimsX; x++) {
+        const vi = voxels[x + dimsX * (y + dimsY * z)];
+        if (!vi) continue;
+        const r0 = pr[vi] || 0, g0 = pg[vi] || 0, b0 = pb[vi] || 0;
+        const cx = origin[0] + (x + 0.5) * cell;
+        const cy = origin[1] + (y + 0.5) * cell;
+        const cz = origin[2] + (z + 0.5) * cell;
+        for (const f of VOXEL_FACES) {
+          const nx = f.n[0], ny = f.n[1], nz = f.n[2];
+          const bx = x + nx, by = y + ny, bz = z + nz;
+          if (solid(bx, by, bz)) continue;
+          const ax = f.a[0], ay = f.a[1], az = f.a[2];
+          const bxv = f.b[0], byv = f.b[1], bzv = f.b[2];
+          const corners = [];
+          for (const [sa, sb] of QUAD_SIGNS) {
+            const s1 = solid(bx + ax * sa, by + ay * sa, bz + az * sa);
+            const s2 = solid(bx + bxv * sb, by + byv * sb, bz + bzv * sb);
+            const cn = solid(bx + ax * sa + bxv * sb, by + ay * sa + byv * sb, bz + az * sa + bzv * sb);
+            const aoIdx = (s1 && s2) ? 0 : 3 - (s1 + s2 + cn);
+            const fac = VOXEL_AO[aoIdx];
+            const px = cx + (nx + ax * sa + bxv * sb) * 0.5 * cell;
+            const py = cy + (ny + ay * sa + byv * sb) * 0.5 * cell;
+            const pz = cz + (nz + az * sa + bzv * sb) * 0.5 * cell;
+            corners.push(px, py, pz, r0 * fac, g0 * fac, b0 * fac);
+          }
+          for (const ci of QUAD_TRI) {
+            const c = ci * 6;
+            v.push(corners[c], corners[c + 1], corners[c + 2],
+              nx, ny, nz,
+              corners[c + 3], corners[c + 4], corners[c + 5]);
+          }
+        }
+      }
+    }
+  }
+  return uploadVoxelMesh(new Float32Array(v));
+}
+
+function buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, data) {
+  const { pr, pg, pb } = paletteRGB(palette);
+  const n = dimsX * dimsZ;
+  const levels = new Uint8Array(n);
+  const mats = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    levels[i] = data[i * 2];
+    mats[i] = data[i * 2 + 1];
+  }
+  const heightAt = (x, z) => {
+    if (x < 0 || z < 0 || x >= dimsX || z >= dimsZ) return 0;
+    return levels[x + dimsX * z] * heightStep;
+  };
+  const v = [];
+  const pushTri = (corners, nx, ny, nz) => {
+    for (const ci of QUAD_TRI) {
+      const c = ci * 6;
+      v.push(corners[c], corners[c + 1], corners[c + 2],
+        nx, ny, nz,
+        corners[c + 3], corners[c + 4], corners[c + 5]);
+    }
+  };
+  for (let z = 0; z < dimsZ; z++) {
+    for (let x = 0; x < dimsX; x++) {
+      const i = x + dimsX * z;
+      const hl = levels[i];
+      if (!hl) continue;
+      const mat = mats[i];
+      const r0 = pr[mat] || 0, g0 = pg[mat] || 0, b0 = pb[mat] || 0;
+      const vh = (((x * 73856093) ^ (z * 19349663)) >>> 0) / 4294967296;
+      const topFac = 0.82 + 0.28 * vh;
+      const myH = hl * heightStep;
+      const yTop = origin[1] + myH;
+      const x0 = origin[0] + x * cell, x1 = x0 + cell;
+      const z0 = origin[2] + z * cell, z1 = z0 + cell;
+      // Top quad with corner AO from higher neighbours
+      const top = [];
+      for (const [sx, sz] of QUAD_SIGNS) {
+        const dx = sx < 0 ? -1 : 1;
+        const dz = sz < 0 ? -1 : 1;
+        const s1 = heightAt(x + dx, z) > myH + 1e-4 ? 1 : 0;
+        const s2 = heightAt(x, z + dz) > myH + 1e-4 ? 1 : 0;
+        const cn = heightAt(x + dx, z + dz) > myH + 1e-4 ? 1 : 0;
+        const aoIdx = (s1 && s2) ? 0 : 3 - (s1 + s2 + cn);
+        const fac = VOXEL_AO[aoIdx];
+        const px = sx < 0 ? x0 : x1;
+        const pz = sz < 0 ? z0 : z1;
+        top.push(px, yTop, pz, r0 * fac * topFac, g0 * fac * topFac, b0 * fac * topFac);
+      }
+      pushTri(top, 0, 1, 0);
+      // Side quads against lower neighbours, split into vertical bands
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (const [dx, dz] of dirs) {
+        const nh = heightAt(x + dx, z + dz);
+        if (nh >= myH - 1e-4) continue;
+        const y0 = origin[1] + nh;
+        let p0, p1;
+        if (dx !== 0) {
+          const ex = origin[0] + (x + (dx > 0 ? 1 : 0)) * cell;
+          p0 = [ex, z0];
+          p1 = [ex, z1];
+        } else {
+          const ez = origin[2] + (z + (dz > 0 ? 1 : 0)) * cell;
+          p0 = [x0, ez];
+          p1 = [x1, ez];
+        }
+        const nx = dx, ny = 0, nz = dz;
+        // Klippenseiten bestehen aus Gesteinsschichten, nicht aus der
+        // Moos-/Sandfarbe der Oberseite.
+        let sideMat = mat;
+        if (mat === 1) sideMat = 30;
+        else if (mat === 2) sideMat = 2;
+        else if (mat === 3) sideMat = 2;
+        else if (mat === 4) sideMat = 3;
+        else if (mat === 5) sideMat = 5;
+        else if (mat === 6) sideMat = 5;
+        else if (mat === 7) sideMat = 6;
+        else if (mat === 8) sideMat = 6;
+        else if (mat === 30) sideMat = 30;
+        const sr0 = (pr[sideMat] || 0) * (0.78 + 0.34 * vh);
+        const sg0 = (pg[sideMat] || 0) * (0.78 + 0.34 * vh);
+        const sb0 = (pb[sideMat] || 0) * (0.78 + 0.34 * vh);
+        for (let ya = y0; ya < yTop - 1e-5; ya += CLIFF_BAND) {
+          const yb = Math.min(ya + CLIFF_BAND, yTop);
+          const bandIdx = Math.floor((ya - origin[1]) / CLIFF_BAND + 1e-4);
+          const alt = (bandIdx & 1) ? 0.68 : 1.0;
+          const fac = 0.62 * alt;
+          const sr = sr0 * fac, sg = sg0 * fac, sb = sb0 * fac;
+          const quad = [
+            p0[0], ya, p0[1], sr, sg, sb,
+            p1[0], ya, p1[1], sr, sg, sb,
+            p1[0], yb, p1[1], sr, sg, sb,
+            p0[0], yb, p0[1], sr, sg, sb,
+          ];
+          pushTri(quad, nx, ny, nz);
+        }
+      }
+    }
+  }
+  return uploadVoxelMesh(new Float32Array(v));
+}
+
+function mat4TranslateRotY(pos, yaw) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  return new Float32Array([
+    cy, 0, -sy, 0,
+    0, 1, 0, 0,
+    sy, 0, cy, 0,
+    pos[0], pos[1], pos[2], 1,
+  ]);
+}
+
 function parseAndRender(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let o = 0;
@@ -774,6 +916,7 @@ function parseAndRender(buf) {
   const boxes = [];
   const draws = [];
   const drawModels = [];
+  const drawChunks = [];
   while (o < buf.length) {
     const op = buf[o++];
     if (op === 1) {
@@ -793,6 +936,37 @@ function parseAndRender(buf) {
       cam.pitch = dv.getFloat32(o + 16, true);
       cam.fov = dv.getFloat32(o + 20, true);
       o += 24;
+    } else if (op === 9) {
+      const id = dv.getUint32(o, true); o += 4;
+      const palCount = dv.getUint16(o, true); o += 2;
+      const origin = [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true)]; o += 12;
+      const cell = dv.getFloat32(o, true); o += 4;
+      const dimsX = dv.getUint16(o, true), dimsY = dv.getUint16(o + 2, true), dimsZ = dv.getUint16(o + 4, true); o += 6;
+      const palette = [];
+      for (let i = 0; i < palCount; i++) { palette.push(dv.getUint32(o, true)); o += 4; }
+      const count = dimsX * dimsY * dimsZ;
+      const voxels = new Uint8Array(buf.buffer, buf.byteOffset + o, count);
+      o += count;
+      storeChunkMesh(id, buildVoxelMesh(origin, cell, dimsX, dimsY, dimsZ, palette, voxels));
+    } else if (op === 10) {
+      const id = dv.getUint32(o, true);
+      const pos = [dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true), dv.getFloat32(o + 12, true)];
+      const yaw = dv.getFloat32(o + 16, true);
+      o += 20;
+      drawChunks.push({ id, pos, yaw });
+    } else if (op === 11) {
+      const id = dv.getUint32(o, true); o += 4;
+      const palCount = dv.getUint16(o, true); o += 2;
+      const origin = [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true)]; o += 12;
+      const cell = dv.getFloat32(o, true); o += 4;
+      const heightStep = dv.getFloat32(o, true); o += 4;
+      const dimsX = dv.getUint16(o, true), dimsZ = dv.getUint16(o + 2, true); o += 4;
+      const palette = [];
+      for (let i = 0; i < palCount; i++) { palette.push(dv.getUint32(o, true)); o += 4; }
+      const count = dimsX * dimsZ * 2;
+      const data = new Uint8Array(buf.buffer, buf.byteOffset + o, count);
+      o += count;
+      storeChunkMesh(id, buildHeightmapMesh(origin, cell, heightStep, dimsX, dimsZ, palette, data));
     } else if (op === 3) {
       const color = dv.getUint32(o, true); o += 4;
       const pos = [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true)];
@@ -846,10 +1020,10 @@ function parseAndRender(buf) {
     }
   }
 
-  render3D(env, cam, boxes, drawModels);
+  render3D(env, cam, boxes, drawModels, drawChunks);
 }
 
-function render3D(env, cam, boxes, drawModels) {
+function render3D(env, cam, boxes, drawModels, drawChunks) {
   const aspect = RT_W / RT_H;
   const fovy = cam.fov * Math.PI / 180;
   const proj = mat4Perspective(fovy, aspect, 0.1, 700);
@@ -858,44 +1032,35 @@ function render3D(env, cam, boxes, drawModels) {
   const target = [cam.eye[0] + fwd[0], cam.eye[1] + fwd[1], cam.eye[2] + fwd[2]];
   const view = mat4LookAt(cam.eye, target, [0, 1, 0]);
   const viewProj = mat4Mul(proj, view);
-  const brightness = env.underwater ? 0.62 : 1.0;
+  const brightness = env.underwater ? 0.92 : 1.0;
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.viewport(0, 0, RT_W, RT_H);
   gl.disable(gl.BLEND);
   gl.enable(gl.DEPTH_TEST);
   gl.depthMask(true);
-  gl.clearColor(env.fog[0], env.fog[1], env.fog[2], 1);
+  gl.clearColor(env.sky[0], env.sky[1], env.sky[2], 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-  // ---- terrain (seabed + cliffs) ----
-  gl.useProgram(envProg.p);
-  gl.uniformMatrix4fv(envProg.u.uViewProj, false, viewProj);
-  gl.uniform3f(envProg.u.uCenter, env.cx, env.sea, env.cz);
-  gl.uniform1f(envProg.u.uRadius, env.radius);
-  gl.uniform1f(envProg.u.uShelf, env.shelf);
-  gl.uniform1f(envProg.u.uDepth, env.depth);
-  gl.uniform1f(envProg.u.uSea, env.sea);
-  gl.uniform3fv(envProg.u.uFogColor, env.fog);
-  gl.uniform1f(envProg.u.uFogDensity, env.fogD);
-  gl.uniform3f(envProg.u.uSunDir, SUN[0], SUN[1], SUN[2]);
-  gl.uniform3f(envProg.u.uCamPos, cam.eye[0], cam.eye[1], cam.eye[2]);
-  gl.uniform1f(envProg.u.uBrightness, brightness);
-  gl.activeTexture(gl.TEXTURE0);
-  // seabed
-  gl.uniform1i(envProg.u.uMode, 0);
-  gl.uniform1f(envProg.u.uScale, env.radius * 2.4);
-  gl.bindTexture(gl.TEXTURE_2D, sandTex);
-  gl.uniform1i(envProg.u.uTex, 0);
-  gl.bindVertexArray(seabedMesh.vao);
-  gl.drawElements(gl.TRIANGLES, seabedMesh.count, gl.UNSIGNED_INT, 0);
-  // cliffs
-  gl.disable(gl.CULL_FACE);
-  gl.uniform1i(envProg.u.uMode, 1);
-  gl.bindTexture(gl.TEXTURE_2D, rockTex);
-  gl.uniform1i(envProg.u.uTex, 0);
-  gl.bindVertexArray(cliffMesh.vao);
-  gl.drawElements(gl.TRIANGLES, cliffMesh.count, gl.UNSIGNED_INT, 0);
+  // ---- voxel chunks / heightmaps ----
+  if (drawChunks.length) {
+    gl.useProgram(voxelProg.p);
+    gl.uniformMatrix4fv(voxelProg.u.uViewProj, false, viewProj);
+    gl.uniform3fv(voxelProg.u.uFogColor, env.fog);
+    gl.uniform1f(voxelProg.u.uFogDensity, env.fogD);
+    gl.uniform3f(voxelProg.u.uSunDir, SUN[0], SUN[1], SUN[2]);
+    gl.uniform1f(voxelProg.u.uBrightness, brightness);
+    gl.uniform3f(voxelProg.u.uCamPos, cam.eye[0], cam.eye[1], cam.eye[2]);
+    gl.disable(gl.CULL_FACE);
+    for (const dc of drawChunks) {
+      const mesh = chunkMeshes.get(dc.id);
+      if (!mesh || !mesh.count) continue;
+      const m = mat4TranslateRotY(dc.pos, dc.yaw);
+      gl.uniformMatrix4fv(voxelProg.u.uModel, false, m);
+      gl.bindVertexArray(mesh.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+  }
 
   // ---- boxes & models ----
   gl.useProgram(meshProg.p);
@@ -987,9 +1152,6 @@ function render3D(env, cam, boxes, drawModels) {
   gl.uniform2f(waterProg.u.uSeeMitte, env.cx, env.cz);
   gl.uniform1f(waterProg.u.uSeeRadius, env.radius);
   gl.uniform1f(waterProg.u.uBrightness, brightness);
-  gl.uniform1i(waterProg.u.uTex, 0);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, waterTex);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
@@ -1013,7 +1175,7 @@ function render3D(env, cam, boxes, drawModels) {
   const sx = Math.min(1, targetAspect / canvasAspect);
   const sy = Math.min(1, canvasAspect / targetAspect);
   gl.uniform2f(postProg.u.uScale, sx, sy);
-  gl.uniform1f(postProg.u.uLevels, 22);
+  gl.uniform1f(postProg.u.uLevels, 32);
   gl.uniform1f(postProg.u.uDither, 1);
   gl.uniform1f(postProg.u.uStoerung, env.stoerung);
   gl.uniform1f(postProg.u.uZeit, env.time);
@@ -1026,7 +1188,7 @@ function render3D(env, cam, boxes, drawModels) {
   gl.uniform1f(postProg.u.uTakt, WAVE.takt);
   gl.uniform1f(postProg.u.uBalkenTempo, WAVE.balkenTempo);
   gl.uniform1f(postProg.u.uBalkenHoehe, WAVE.balkenHoehe);
-  gl.uniform1f(postProg.u.uVignette, 0.3);
+  gl.uniform1f(postProg.u.uVignette, 0.38);
   gl.bindVertexArray(postVao);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   gl.bindVertexArray(null);

@@ -232,6 +232,7 @@ pub struct Game {
     pub bubble_in: bool
     pub near_gold_found: u32
     pub trap_protect: f32
+    pub chunk_defs_pending: bool
 }
 
 @derive(Copy)

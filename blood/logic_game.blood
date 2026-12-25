@@ -218,6 +218,7 @@ pub fn new_game_state() -> Game {
         bubble_in: false
         near_gold_found: 0
         trap_protect: 0.0
+        chunk_defs_pending: true
     }
     init_geometry(mut g)
     reset_run(mut g, 12345u32)
@@ -695,6 +696,10 @@ pub fn render_all(mut g: Game, inp: Input) {
 
 pub fn frame_impl(mut g: Game, inp: Input) {
     g.out.clear()
+    if g.chunk_defs_pending {
+        emit_voxel_defs(mut g)
+        g.chunk_defs_pending = false
+    }
     let dt: f32 = inp.dt
     if dt > 0.05 { let _ = dt }
     g.time += dt

@@ -16,28 +16,28 @@ pub fn render_env_and_camera(mut g: Game, inp: Input) {
     } else {
         player_eye(g)
     }
-    // Nebel / Unterwasser
-    let fog_r: f32 = 0.624
-    let fog_g: f32 = 0.722
-    let fog_b: f32 = 0.784
-    let fog_d: f32 = 0.011
-    let sky_r: f32 = if g.underwater { 0.043 } else { 0.624 }
-    let sky_g: f32 = if g.underwater { 0.212 } else { 0.722 }
-    let sky_b: f32 = if g.underwater { 0.267 } else { 0.784 }
+    // Bedrückende, entsättigte Giftgrün-/Blauteal-Stimmung (16-Bit-Palette)
+    let fog_r: f32 = 0.21
+    let fog_g: f32 = 0.27
+    let fog_b: f32 = 0.25
+    let fog_d: f32 = 0.0125
+    let sky_r: f32 = if g.underwater { 0.025 } else { 0.075 }
+    let sky_g: f32 = if g.underwater { 0.085 } else { 0.115 }
+    let sky_b: f32 = if g.underwater { 0.095 } else { 0.120 }
     if g.underwater {
-        fog_r = 0.043
-        fog_g = 0.212
-        fog_b = 0.267
-        fog_d = 0.075
+        fog_r = 0.055
+        fog_g = 0.145
+        fog_b = 0.150
+        fog_d = 0.055
         // Trübung rund um den Riesen
         let dx: f32 = eye.x - g.giant.x
         let dz: f32 = eye.z - g.giant.z
         let dist: f32 = std.f32.sqrt(dx * dx + dz * dz)
         let t: f32 = clampf(1.0 - (dist - 110.0) / 60.0, 0.0, 1.0)
         if t > 0.0 {
-            fog_r = lerp(fog_r, 0.165, t)
-            fog_g = lerp(fog_g, 0.204, t)
-            fog_b = lerp(fog_b, 0.157, t)
+            fog_r = lerp(fog_r, 0.12, t)
+            fog_g = lerp(fog_g, 0.15, t)
+            fog_b = lerp(fog_b, 0.11, t)
             fog_d = lerp(fog_d, 0.32, t)
         }
     }
@@ -57,37 +57,66 @@ pub fn render_env_and_camera(mut g: Game, inp: Input) {
 pub fn render_world_geometry(mut g: Game, inp: Input) {
     let eye: V3 = player_eye(g)
     let bc: V3 = boat_center_world(g)
+    // Voxel-Terrain (global und Detailbereich um Boot/Küste)
+    write_draw_chunk(mut g.out, CHUNK_GLOBAL_TERRAIN, v3(0.0, 0.0, 0.0), 0.0)
+    if absf(g.pos.x + 20.0) < 450.0 && absf(g.pos.z) < 450.0 {
+        write_draw_chunk(mut g.out, CHUNK_SHORE_TERRAIN, v3(0.0, 0.0, 0.0), 0.0)
+    }
     let near_boat: bool = vdist(eye, bc) < 160.0
     if near_boat {
-        for part in g.boat_parts {
-            let wp: V3 = boat_local_to_world(g, part.pos)
-            cmd_box(mut g.out, wp, part.size, g.boat_yaw, part.color, part.emissive)
-        }
-        // Motor-Modell + Glühen
+        write_draw_chunk(mut g.out, CHUNK_BOAT, bc, g.boat_yaw)
+        // Motor-Modell + Glühen (GLB bleibt erhalten)
         let ml: V3 = boat_local_to_world(g, v3(0.0, 2.1, 6.7))
         if g.motor_running {
-            cmd_model(mut g.out, MODEL_MOTOR_RUNNING, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xffffffff, 0.1)
+            cmd_model(mut g.out, MODEL_MOTOR_RUNNING, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xd8d2baff, 0.1)
             let glow: f32 = 0.7 + std.f32.sin(g.time * 9.0) * 0.2
-            cmd_model(mut g.out, MODEL_MOTOR, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xffffffff, glow)
+            cmd_model(mut g.out, MODEL_MOTOR, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xd8d2baff, glow)
         } else {
-            cmd_model(mut g.out, MODEL_MOTOR, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xffffffff, 0.0)
+            cmd_model(mut g.out, MODEL_MOTOR, ml, v3(1.4, 1.4, 1.4), g.boat_yaw, 0.0, 0.0, 0xd8d2baff, 0.0)
         }
         // Telefon
         let tl: V3 = boat_local_to_world(g, v3(2.1, 2.7, 8.4))
-        cmd_model(mut g.out, MODEL_TELEPHONE, tl, v3(0.5, 0.5, 0.5), g.boat_yaw, 0.0, 0.0, 0xffffffff, 0.0)
+        cmd_model(mut g.out, MODEL_TELEPHONE, tl, v3(0.5, 0.5, 0.5), g.boat_yaw, 0.0, 0.0, 0xd8d2baff, 0.0)
+        // Warme, schmutzige Voxel-Laternen
+        let lamps: Vec<V3> = [v3(0.0, 3.2, -4.0), v3(0.0, 3.2, 3.0), v3(0.0, 5.8, -7.5)]
+        for l in lamps {
+            let lp: V3 = boat_local_to_world(g, l)
+            cmd_box(mut g.out, lp, v3(0.28, 0.28, 0.28), g.boat_yaw, 0xffb050ff, 0.85)
+        }
     }
-    // Tempelgeometrie nur in der Nähe zeichnen
+    // Tempel-Voxelchunk + glühende Leuchtsteine
     let tdx: f32 = g.pos.x - TT_X
     let tdz: f32 = g.pos.z - TT_Z
     if std.f32.sqrt(tdx * tdx + tdz * tdz) < 220.0 {
+        write_draw_chunk(mut g.out, CHUNK_TEMPLE, v3(0.0, 0.0, 0.0), 0.0)
         for wb in g.world_boxes {
-            let cx: f32 = (wb.b.minx + wb.b.maxx) * 0.5
-            let cz: f32 = (wb.b.minz + wb.b.maxz) * 0.5
-            let dx: f32 = cx - eye.x
-            let dz: f32 = cz - eye.z
-            if dx * dx + dz * dz < 150.0 * 150.0 {
-                draw_world_box_cmd(mut g.out, wb)
+            if wb.emissive > 0.5 {
+                let cx: f32 = (wb.b.minx + wb.b.maxx) * 0.5
+                let cz: f32 = (wb.b.minz + wb.b.maxz) * 0.5
+                let dx: f32 = cx - eye.x
+                let dz: f32 = cz - eye.z
+                if dx * dx + dz * dz < 150.0 * 150.0 {
+                    cmd_box(mut g.out, v3(cx, (wb.b.miny + wb.b.maxy) * 0.5, cz), v3(0.32, 0.32, 0.32), 0.0, 0xffb050ff, 0.9)
+                }
             }
+        }
+    }
+    // Versunkene Voxel-Pagoden
+    let pspots: Vec<(f32, f32, f32)> = [
+        (-49.0, 8.0, 0.4), (-43.0, -20.0, 1.1), (-30.0, 28.0, 2.0),
+        (-46.0, 24.0, 0.8), (-52.0, -18.0, 2.7), (-51.5, 5.0, 1.6),
+        (455.0, 430.0, 0.5), (475.0, 465.0, 1.9), (470.0, 425.0, 2.5), (440.0, 455.0, 0.9)
+    ]
+    for sp in pspots {
+        let x: f32 = sp.0
+        let z: f32 = sp.1
+        let yaw: f32 = sp.2
+        let y: f32 = lake_floor_y(x, z) + 0.1
+        let dx: f32 = x - eye.x
+        let dy: f32 = y - eye.y
+        let dz: f32 = z - eye.z
+        if dx * dx + dy * dy + dz * dz < 240.0 * 240.0 {
+            write_draw_chunk(mut g.out, CHUNK_PAGODA, v3(x, y, z), yaw)
         }
     }
 }
@@ -118,7 +147,7 @@ pub fn render_entities(mut g: Game, inp: Input) {
             let yaw: f32 = r.yaw
             if r.on_boat { yaw += g.boat_yaw }
             if r.floats { yaw += g.time * 0.05 }
-            let col: u32 = 0xffffffff
+            let col: u32 = 0xd8d2baff
             if r.fuel_barrel { col = 0xffb0a8ff }
             cmd_model(mut g.out, r.model, rp, v3(r.size, r.size, r.size), yaw, 0.0, 0.0, col, 0.0)
         }
@@ -128,13 +157,13 @@ pub fn render_entities(mut g: Game, inp: Input) {
         if !f.alive || f.dying > 0.0 { continue }
         let p: V3 = v3(f.x, f.y, f.z)
         if vdist2(p, eye) > 130.0 * 130.0 { continue }
-        cmd_model(mut g.out, MODEL_FISH, p, v3(0.6, 0.6, 0.6), f.heading + 3.14159, 0.0, 0.0, 0xffffffff, 0.0)
+        cmd_model(mut g.out, MODEL_FISH, p, v3(0.6, 0.6, 0.6), f.heading + 3.14159, 0.0, 0.0, 0xd8d2baff, 0.0)
     }
     for f in g.big_fish {
         if !f.alive || f.dying > 0.0 { continue }
         let p: V3 = v3(f.x, f.y, f.z)
         if vdist2(p, eye) > 140.0 * 140.0 { continue }
-        cmd_model(mut g.out, MODEL_FISH_BIG, p, v3(1.35, 1.35, 1.35), f.heading + 3.14159, 0.0, 0.0, 0xffffffff, 0.0)
+        cmd_model(mut g.out, MODEL_FISH_BIG, p, v3(1.35, 1.35, 1.35), f.heading + 3.14159, 0.0, 0.0, 0xd8d2baff, 0.0)
     }
     // Haie
     for s in g.sharks {
@@ -142,14 +171,14 @@ pub fn render_entities(mut g: Game, inp: Input) {
         if vdist2(p, eye) > 230.0 * 230.0 { continue }
         let pitch: f32 = 0.0
         if s.state == 1 { pitch = 0.2 }
-        cmd_model(mut g.out, MODEL_SHARK, p, v3(SHARK_SIZE, SHARK_SIZE, SHARK_SIZE), s.heading + 3.14159, pitch, 0.0, 0xffffffff, 0.0)
+        cmd_model(mut g.out, MODEL_SHARK, p, v3(SHARK_SIZE, SHARK_SIZE, SHARK_SIZE), s.heading + 3.14159, pitch, 0.0, 0xd8d2baff, 0.0)
     }
     // Seemonster
     if !g.monster.dormant {
         let m: Monster = g.monster
         let p: V3 = v3(m.x, m.y, m.z)
         if vdist2(p, eye) < 350.0 * 350.0 {
-            cmd_model(mut g.out, MODEL_SEAMONSTER, p, v3(12.0, 12.0, 12.0), m.yaw, 0.0, 0.0, 0xffffffff, 0.0)
+            cmd_model(mut g.out, MODEL_SEAMONSTER, p, v3(12.0, 12.0, 12.0), m.yaw, 0.0, 0.0, 0xd8d2baff, 0.0)
         }
     }
     // Boss
@@ -158,33 +187,44 @@ pub fn render_entities(mut g: Game, inp: Input) {
         let p: V3 = v3(b.x, b.y, b.z)
         let pitch: f32 = 0.0
         if b.state == 2 { pitch = -1.5708 }
-        cmd_model(mut g.out, MODEL_BOSS, p, v3(180.0, 180.0, 180.0), b.yaw, pitch, 0.0, 0xffffffff, 0.0)
+        cmd_model(mut g.out, MODEL_BOSS, p, v3(180.0, 180.0, 180.0), b.yaw, pitch, 0.0, 0xd8d2baff, 0.0)
     }
     // Riese
     if g.giant.state != 0 {
         let s: Giant = g.giant
         let p: V3 = v3(s.x, -5.0, s.z)
-        cmd_model(mut g.out, MODEL_GIANT, p, v3(130.0, 130.0, 130.0), s.yaw, 0.0, 0.0, 0xffffffff, 0.0)
+        cmd_model(mut g.out, MODEL_GIANT, p, v3(130.0, 130.0, 130.0), s.yaw, 0.0, 0.0, 0xd8d2baff, 0.0)
     }
     // Stalker
     if g.stalker.visible {
         let s: Stalker = g.stalker
         let p: V3 = model_base_pos(v3(s.x, s.y, s.z), 2.4)
         let yw: f32 = yaw_face(s.x, s.z, g.pos.x, g.pos.z)
-        cmd_model(mut g.out, MODEL_STALKER, p, v3(2.4, 2.4, 2.4), yw, 0.0, 0.0, 0xffffffff, 0.05)
+        cmd_model(mut g.out, MODEL_STALKER, p, v3(2.4, 2.4, 2.4), yw, 0.0, 0.0, 0xd8d2baff, 0.05)
     }
     // Sunkey
     if g.sunkey.visible {
         let s: Sunkey = g.sunkey
         let p: V3 = model_base_pos(v3(s.x, s.y, s.z), 4.5)
         let yw: f32 = yaw_face(s.x, s.z, g.pos.x, g.pos.z)
-        cmd_model(mut g.out, MODEL_SUNKEY, p, v3(4.5, 4.5, 4.5), yw, 0.0, 0.0, 0xffffffff, 0.1)
+        cmd_model(mut g.out, MODEL_SUNKEY, p, v3(4.5, 4.5, 4.5), yw, 0.0, 0.0, 0xd8d2baff, 0.1)
     }
     // Luftblasen
     for bp in g.bubble_positions {
         if vdist2(bp, eye) > 90.0 * 90.0 { continue }
         let bob: f32 = std.f32.sin(g.time * 2.0 + bp.x * 0.3) * 0.08
         cmd_box(mut g.out, v3(bp.x, bp.y + bob, bp.z), v3(0.35, 0.35, 0.35), g.time * 0.3, COL_BUBBLE, 0.5)
+    }
+    // Voxel-Staub / Sporen / Schwebeteilchen
+    for i in 0..28u32 {
+        let fi: f32 = i.to_f32()
+        let ang: f32 = fi * 2.399 + g.time * 0.12
+        let rad: f32 = 1.6 + ((i * 7) % 11).to_f32() * 0.55
+        let px: f32 = eye.x + std.f32.sin(ang) * rad
+        let pz: f32 = eye.z + std.f32.cos(ang * 1.3) * rad
+        let py: f32 = eye.y + std.f32.sin(g.time * 0.7 + fi * 1.7) * 1.1 - 0.3
+        let col: u32 = if g.underwater { 0x6e9a8cff } else { 0x8a8e72ff }
+        cmd_box(mut g.out, v3(px, py, pz), v3(0.06, 0.06, 0.06), g.time * 0.2 + fi, col, 0.25)
     }
     // Fallen
     let tdx: f32 = g.pos.x - TT_X
@@ -219,10 +259,10 @@ pub fn render_entities(mut g: Game, inp: Input) {
         let f: V3 = look_forward(g.yaw, g.pitch)
         if g.jump_kind == 1 {
             let p: V3 = vadd(eye, vscale(f, 1.2))
-            cmd_model(mut g.out, MODEL_STALKER, p, v3(2.4, 2.4, 2.4), g.yaw + 3.14159, 0.0, 0.0, 0xffffffff, 0.1)
+            cmd_model(mut g.out, MODEL_STALKER, p, v3(2.4, 2.4, 2.4), g.yaw + 3.14159, 0.0, 0.0, 0xd8d2baff, 0.1)
         } else if g.jump_kind == 2 {
             let p: V3 = vadd(eye, vscale(f, 1.6))
-            cmd_model(mut g.out, MODEL_SUNKEY, p, v3(4.5, 4.5, 4.5), g.yaw + 3.14159, 0.0, 0.0, 0xffffffff, 0.1)
+            cmd_model(mut g.out, MODEL_SUNKEY, p, v3(4.5, 4.5, 4.5), g.yaw + 3.14159, 0.0, 0.0, 0xd8d2baff, 0.1)
         }
     }
     // Sunkey-Parade
@@ -233,19 +273,20 @@ pub fn render_entities(mut g: Game, inp: Input) {
         for i in 0..8u32 {
             let xoff: f32 = 14.0 - prog * 53.6 + i.to_f32() * 3.2
             let p: V3 = v3(eye.x + fwd.x * 10.0 + right.x * xoff, eye.y + 1.0, eye.z + fwd.z * 10.0 + right.z * xoff)
-            cmd_model(mut g.out, MODEL_SUNKEY, p, v3(6.0, 6.0, 6.0), g.yaw + 3.14159, 0.0, 0.0, 0xffffffff, 0.2)
+            cmd_model(mut g.out, MODEL_SUNKEY, p, v3(6.0, 6.0, 6.0), g.yaw + 3.14159, 0.0, 0.0, 0xd8d2baff, 0.2)
         }
     }
 }
 
 pub fn draw_panel(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32) {
-    cmd_rect(mut b, x - 3.0, y - 3.0, w + 6.0, h + 6.0, COL_UI_BORDER)
+    cmd_rect(mut b, x - 2.0, y - 2.0, w + 10.0, h + 10.0, 0x030606cc)
+    cmd_rect(mut b, x - 4.0, y - 4.0, w + 8.0, h + 8.0, COL_UI_BORDER)
     cmd_rect(mut b, x, y, w, h, COL_UI_BG)
 }
 
 pub fn draw_bar(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, frac: f32, color: u32) {
     cmd_rect(mut b, x - 1.0, y - 1.0, w + 2.0, h + 2.0, 0x000000cc)
-    cmd_rect(mut b, x, y, w, h, 0x1c2a30ff)
+    cmd_rect(mut b, x, y, w, h, 0x14201eff)
     let f: f32 = clampf(frac, 0.0, 1.0)
     if f > 0.0 {
         cmd_rect(mut b, x, y, w * f, h, color)
@@ -253,8 +294,9 @@ pub fn draw_bar(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, frac: f3
 }
 
 pub fn draw_slot_box(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, selected: bool) {
-    cmd_rect(mut b, x - 2.0, y - 2.0, w + 4.0, h + 4.0, if selected { COL_WHITE } else { 0x6a8088ff })
-    cmd_rect(mut b, x, y, w, h, 0x102028dd)
+    cmd_rect(mut b, x - 1.0, y - 1.0, w + 5.0, h + 5.0, 0x030606cc)
+    cmd_rect(mut b, x - 2.0, y - 2.0, w + 4.0, h + 4.0, if selected { COL_WHITE } else { 0x526259ff })
+    cmd_rect(mut b, x, y, w, h, 0x0c1614ee)
 }
 
 pub fn draw_slot_content(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, slot: Slot) {
@@ -279,7 +321,7 @@ pub fn render_hud_game(mut g: Game, inp: Input) {
     if g.underwater {
         let dark: f32 = clampf((25.0 - g.luft) / 25.0, 0.0, 0.7)
         let alpha: u32 = (45.0 + dark * 110.0).to_u32()
-        let col: u32 = 0x0b364400 | (alpha & 0xff)
+        let col: u32 = 0x0a1a1a00 | (alpha & 0xff)
         cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, col)
     }
     if g.hit_flash > 0.0 {
@@ -288,9 +330,9 @@ pub fn render_hud_game(mut g: Game, inp: Input) {
     }
     // Crosshair
     if g.ui == 0 && !g.steering {
-        cmd_rect(mut g.out, 478.0, 268.0, 4.0, 4.0, 0xffffffff)
-        cmd_rect(mut g.out, 479.5, 260.0, 1.0, 18.0, 0xffffff99)
-        cmd_rect(mut g.out, 471.0, 269.5, 18.0, 1.0, 0xffffff99)
+        cmd_rect(mut g.out, 478.0, 268.0, 4.0, 4.0, 0xd8d2baff)
+        cmd_rect(mut g.out, 479.5, 260.0, 1.0, 18.0, 0x7c8d7a99)
+        cmd_rect(mut g.out, 471.0, 269.5, 18.0, 1.0, 0x7c8d7a99)
     }
     // Überlebensbalken
     if g.steering || g.ui == 0 {
@@ -310,11 +352,11 @@ pub fn render_hud_game(mut g: Game, inp: Input) {
         let depth: f32 = clampf(SEA_LEVEL - eye.y, 0.0, 120.0)
         let y0: f32 = 90.0
         let y1: f32 = 470.0
-        cmd_rect(mut g.out, 24.0, y0, 2.0, y1 - y0, 0x9fb8c8cc)
+        cmd_rect(mut g.out, 24.0, y0, 2.0, y1 - y0, 0x7c8d7aff)
         for d in 0..7u32 {
             let dd: f32 = d.to_f32() * 20.0
             let yy: f32 = y0 + dd / 120.0 * (y1 - y0)
-            cmd_rect(mut g.out, 20.0, yy, 10.0, 1.0, 0x9fb8c8cc)
+            cmd_rect(mut g.out, 20.0, yy, 10.0, 1.0, 0x7c8d7aff)
             cmd_text(mut g.out, 34.0, yy - 7.0, 10.0, COL_UI_DIM, 0, "${dd.to_u32()}")
         }
         let floor_d: f32 = clampf(SEA_LEVEL - lake_floor_y(g.pos.x, g.pos.z), 0.0, 120.0)
@@ -382,11 +424,11 @@ pub fn render_hud_game(mut g: Game, inp: Input) {
         let mx: f32 = 808.0
         let my: f32 = 24.0
         let ms: f32 = 140.0
-        cmd_rect(mut g.out, mx, my, ms, ms, 0x06141acc)
-        cmd_rect(mut g.out, mx, my, ms, 2.0, 0x9fb8c8aa)
-        cmd_rect(mut g.out, mx, my + ms - 2.0, ms, 2.0, 0x9fb8c8aa)
-        cmd_rect(mut g.out, mx, my, 2.0, ms, 0x9fb8c8aa)
-        cmd_rect(mut g.out, mx + ms - 2.0, my, 2.0, ms, 0x9fb8c8aa)
+        cmd_rect(mut g.out, mx, my, ms, ms, 0x071210dd)
+        cmd_rect(mut g.out, mx, my, ms, 2.0, 0x7c8d7aff)
+        cmd_rect(mut g.out, mx, my + ms - 2.0, ms, 2.0, 0x7c8d7aff)
+        cmd_rect(mut g.out, mx, my, 2.0, ms, 0x7c8d7aff)
+        cmd_rect(mut g.out, mx + ms - 2.0, my, 2.0, ms, 0x7c8d7aff)
         let cx: f32 = mx + ms * 0.5
         let cy: f32 = my + ms * 0.5
         cmd_line(mut g.out, cx - 3.0, cy - 6.0, cx, cy, 2.0, COL_WHITE)
@@ -449,7 +491,7 @@ pub fn render_hud_game(mut g: Game, inp: Input) {
     if g.drown_active && g.underwater {
         cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x30000000 | ((45.0 + std.f32.sin(g.time * 6.0) * 20.0).to_u32() & 0xff))
         cmd_text(mut g.out, 480.0, 160.0, 26.0, 0xff5040ff, 1, "AUFTAUCHEN!")
-        cmd_text(mut g.out, 480.0, 196.0, 20.0, 0xffffffff, 1, "${std.f32.ceil(g.drown_timer).to_u32()}")
+        cmd_text(mut g.out, 480.0, 196.0, 20.0, 0xd8d2baff, 1, "${std.f32.ceil(g.drown_timer).to_u32()}")
     }
     // Jumpscare-Flackern
     if g.jump_timer > 0.0 {
@@ -467,8 +509,9 @@ pub fn bc_z(g: Game) -> f32 {
 }
 
 pub fn draw_button(mut b: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32, label: str) {
-    cmd_rect(mut b, x - 2.0, y - 2.0, w + 4.0, h + 4.0, COL_UI_BORDER)
-    cmd_rect(mut b, x, y, w, h, 0x1a3038ff)
+    cmd_rect(mut b, x - 2.0, y - 2.0, w + 8.0, h + 8.0, 0x030606cc)
+    cmd_rect(mut b, x - 3.0, y - 3.0, w + 6.0, h + 6.0, COL_UI_BORDER)
+    cmd_rect(mut b, x, y, w, h, 0x202e2aff)
     cmd_text(mut b, x + w * 0.5, y + h * 0.5 - 9.0, 18.0, COL_UI_TEXT, 1, label)
 }
 
@@ -545,7 +588,7 @@ pub fn render_overlay_ui(mut g: Game, inp: Input) {
         ]
         for i in 0..15u32 {
             let r = cheat_row_rect(i)
-            cmd_rect(mut g.out, r.0, r.1, r.2, r.3, 0x1a3038ff)
+            cmd_rect(mut g.out, r.0, r.1, r.2, r.3, 0x1c2a26ff)
             cmd_text(mut g.out, r.0 + 10.0, r.1 + 4.0, 13.0, COL_UI_TEXT, 0, labels[i.to_u64()])
         }
         cmd_text(mut g.out, 280.0, 500.0, 11.0, COL_UI_DIM, 0, "Klick eine Zeile · L oder Esc schließt das Menü")
@@ -554,17 +597,17 @@ pub fn render_overlay_ui(mut g: Game, inp: Input) {
 
 pub fn render_state_screens(mut g: Game, inp: Input) {
     if g.state == 0 {
-        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x08141cf4)
-        cmd_rect(mut g.out, 190.0, 96.0, 580.0, 2.0, 0x9fb8c880)
-        cmd_rect(mut g.out, 190.0, 426.0, 580.0, 2.0, 0x9fb8c880)
+        cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x071012f6)
+        cmd_rect(mut g.out, 190.0, 96.0, 580.0, 2.0, 0x6f847780)
+        cmd_rect(mut g.out, 190.0, 426.0, 580.0, 2.0, 0x6f847780)
         cmd_text(mut g.out, 480.0, 124.0, 58.0, 0xe8f0f2ff, 1, "DEEP IN THE DARK")
-        cmd_text(mut g.out, 480.0, 206.0, 17.0, 0x9fb8c8ff, 1, "Blood/WASM-Port · Gestrandet auf einem Boot vor den Klippen")
+        cmd_text(mut g.out, 480.0, 206.0, 17.0, 0x9fb8c8ff, 1, "Blood/WASM · 16-Bit-Voxel-Port · Gestrandet vor den Klippen")
         let r = menu_button_rect(0)
         draw_button(mut g.out, r.0, r.1, r.2, r.3, "Neues Spiel")
         cmd_text(mut g.out, 480.0, 352.0, 13.0, COL_UI_DIM, 1, "Maus: Umsehen · WASD: Bewegen · E: Interagieren · Tab: Inventar")
         cmd_text(mut g.out, 480.0, 372.0, 13.0, COL_UI_DIM, 1, "C: Tauchen · Leertaste: Auftauchen/Springen · L: Cheats · Esc: Pause")
         cmd_text(mut g.out, 480.0, 392.0, 13.0, COL_UI_DIM, 1, "Sammle Planken, Eisen, Gold, Nyzerin, Glyzerin und Treibstoff für den Motor.")
-        cmd_text(mut g.out, 480.0, 450.0, 12.0, 0x6f8792ff, 1, "WASM · Blood 0.0.23 · WebGL2-Renderer")
+        cmd_text(mut g.out, 480.0, 450.0, 12.0, 0x6f7f76ff, 1, "WASM · Blood 0.0.23 · 16-Bit-Voxel · WebGL2")
     } else if g.state == 2 {
         cmd_rect(mut g.out, 0.0, 0.0, 960.0, 540.0, 0x000000b4)
         cmd_text(mut g.out, 480.0, 128.0, 44.0, COL_UI_TEXT, 1, "PAUSIERT")

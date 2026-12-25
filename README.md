@@ -27,9 +27,12 @@ https://vitd.github.io/deep-in-the-dark/classic/ erreichbar.
 - **Umfang:** Gameplay-Kern (Schwimmen/Tauchen/Klettern, Boot fahren, Fischen,
   Hai, Seemonster, Boss, Riese, Stalker, Sunkey/Why-Sequenz, Tiefentempel mit
   Labyrinth/Fallen/Luftblasen, Inventar, Werkbank, Motor-Reparatur, HUD,
-  Minimap, Tiefenanzeige, Pause/Tod/Cheats) ist portiert. Die 3D-Welt ist im
-  Blood-Port bewusst einfacher aus prozeduralen Boxen und den Original-GLB-
-  Modellen aufgebaut; Intro-Video, Optionen/Laden, Touch-Steuerung und einige
+  Minimap, Tiefenanzeige, Pause/Tod/Cheats) ist portiert. Die Spielwelt ist als
+  **16-Bit-Voxelwelt** neu aufgebaut (gestuftes Voxel-Terrain, Klippen,
+  Voxel-Boot, Voxel-Tiefentempel, versunkene Pagoden, Voxel-Wasser und
+  Staubpartikel in gedämpfter, bedrückender Farbstimmung); die vorhandenen GLB-
+  Modelle (Kreaturen, Fässer, Erze, Motor, Telefon, Sunkey & Co.) bleiben
+  erhalten. Intro-Video, Optionen/Laden, Touch-Steuerung und einige
   Animations-/Audio-Details der Urversion fehlen noch.
 
 ## Starten (Entwicklung)

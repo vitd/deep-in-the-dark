@@ -1,0 +1,394 @@
+namespace ditd
+
+pub const OP_CHUNK_DEF: u8 = 9
+pub const OP_DRAW_CHUNK: u8 = 10
+pub const OP_HEIGHTMAP_DEF: u8 = 11
+
+pub const CHUNK_GLOBAL_TERRAIN: u32 = 1
+pub const CHUNK_SHORE_TERRAIN: u32 = 2
+pub const CHUNK_BOAT: u32 = 3
+pub const CHUNK_TEMPLE: u32 = 4
+pub const CHUNK_PAGODA: u32 = 5
+
+// Gemeinsame, auf 16-Bit-Farbtiefe quantisierte Voxel-Palette (Index 0 = leer).
+pub fn vox_pal(i: u64) -> u32 {
+    match i {
+        1 => 0x102a2e
+        2 => 0x263e3e
+        3 => 0x445c58
+        4 => 0x8a8868
+        5 => 0x2e4042
+        6 => 0x4a6058
+        7 => 0x6a8072
+        8 => 0x557044
+        9 => 0x2a3a34
+        10 => 0x4a5a4e
+        11 => 0x6e7e68
+        12 => 0x526442
+        13 => 0x8a6040
+        14 => 0xf0b050
+        15 => 0x9ab8a0
+        16 => 0xb0b8a0
+        17 => 0x748078
+        18 => 0x8a6e48
+        19 => 0x5e4832
+        20 => 0xac8c58
+        21 => 0x4a5658
+        22 => 0x8e4a36
+        23 => 0x9a7048
+        24 => 0x386466
+        25 => 0xf0b860
+        26 => 0xa8a080
+        27 => 0x566a5e
+        28 => 0x466a50
+        29 => 0x86b09c
+        30 => 0x162226
+        31 => 0xb0c0a8
+        _ => 0x000000
+    }
+}
+
+pub fn write_vox_palette_data(mut b: std.bytes.Bytes) {
+    for i in 0..32u64 {
+        let rgb: u32 = vox_pal(i)
+        let col: u32 = ((rgb << 8) | 0xff) & 0xf8f8f8ff
+        b.push_u32_le(col)
+    }
+}
+
+pub fn write_draw_chunk(mut b: std.bytes.Bytes, id: u32, pos: V3, yaw: f32) {
+    b.push_byte(OP_DRAW_CHUNK)
+    b.push_u32_le(id)
+    push_f32(mut b, pos.x)
+    push_f32(mut b, pos.y)
+    push_f32(mut b, pos.z)
+    push_f32(mut b, yaw)
+}
+
+pub fn write_chunk_def(mut b: std.bytes.Bytes, id: u32, ox: f32, oy: f32, oz: f32, cell: f32, dx: u16, dy: u16, dz: u16, data: [u8]) {
+    b.push_byte(OP_CHUNK_DEF)
+    b.push_u32_le(id)
+    b.push_u16_le(32)
+    push_f32(mut b, ox)
+    push_f32(mut b, oy)
+    push_f32(mut b, oz)
+    push_f32(mut b, cell)
+    b.push_u16_le(dx)
+    b.push_u16_le(dy)
+    b.push_u16_le(dz)
+    write_vox_palette_data(mut b)
+    b.push_bytes(data)
+}
+
+pub fn write_heightmap_def(mut b: std.bytes.Bytes, id: u32, ox: f32, oy: f32, oz: f32, cell: f32, hstep: f32, dx: u16, dz: u16, data: [u8]) {
+    b.push_byte(OP_HEIGHTMAP_DEF)
+    b.push_u32_le(id)
+    b.push_u16_le(32)
+    push_f32(mut b, ox)
+    push_f32(mut b, oy)
+    push_f32(mut b, oz)
+    push_f32(mut b, cell)
+    push_f32(mut b, hstep)
+    b.push_u16_le(dx)
+    b.push_u16_le(dz)
+    write_vox_palette_data(mut b)
+    b.push_bytes(data)
+}
+
+// ---- Voxel arrays ----
+
+pub fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    v
+}
+
+pub fn make_voxels(dx: u16, dy: u16, dz: u16) -> Vec<u8> {
+    let n: u64 = dx.to_u64() * dy.to_u64() * dz.to_u64()
+    let v: Vec<u8> = []
+    for _i in 0..n { v.push(0) }
+    v
+}
+
+pub fn vox_index(x: u64, y: u64, z: u64, dx: u64, dy: u64) -> u64 {
+    x + dx * (y + dy * z)
+}
+
+// Füllt einen Quader in Meter-Koordinaten (auf das Voxelraster gerundet).
+pub fn vfill_m(mut a: Vec<u8>, dx: u16, dy: u16, dz: u16, ox: f32, oy: f32, oz: f32, cell: f32, x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32, val: u8) {
+    if x1 <= x0 || y1 <= y0 || z1 <= z0 { return }
+    let ix0: i32 = clampi(std.f32.round((x0 - ox) / cell).to_i32(), 0, dx.to_i32())
+    let ix1: i32 = clampi(std.f32.round((x1 - ox) / cell).to_i32(), 0, dx.to_i32())
+    let iy0: i32 = clampi(std.f32.round((y0 - oy) / cell).to_i32(), 0, dy.to_i32())
+    let iy1: i32 = clampi(std.f32.round((y1 - oy) / cell).to_i32(), 0, dy.to_i32())
+    let iz0: i32 = clampi(std.f32.round((z0 - oz) / cell).to_i32(), 0, dz.to_i32())
+    let iz1: i32 = clampi(std.f32.round((z1 - oz) / cell).to_i32(), 0, dz.to_i32())
+    let ux: u64 = dx.to_u64()
+    let uy: u64 = dy.to_u64()
+    for z in iz0.to_u64()..iz1.to_u64() {
+        for y in iy0.to_u64()..iy1.to_u64() {
+            for x in ix0.to_u64()..ix1.to_u64() {
+                a[vox_index(x, y, z, ux, uy)] = val
+            }
+        }
+    }
+}
+
+// Füllt eine Welt-Box mittels Mittelpunkt-Abtastung (dünne Wände bleiben 1 Voxel).
+pub fn vfill_world_box(mut a: Vec<u8>, dx: u16, dy: u16, dz: u16, ox: f32, oy: f32, oz: f32, cell: f32, b: Box3, val: u8) {
+    let ix0: i32 = std.f32.ceil((b.minx - ox) / cell - 0.5).to_i32()
+    let ix1: i32 = std.f32.ceil((b.maxx - ox) / cell - 0.5).to_i32()
+    let iy0: i32 = std.f32.ceil((b.miny - oy) / cell - 0.5).to_i32()
+    let iy1: i32 = std.f32.ceil((b.maxy - oy) / cell - 0.5).to_i32()
+    let iz0: i32 = std.f32.ceil((b.minz - oz) / cell - 0.5).to_i32()
+    let iz1: i32 = std.f32.ceil((b.maxz - oz) / cell - 0.5).to_i32()
+    let cx0: i32 = clampi(ix0, 0, dx.to_i32())
+    let cx1: i32 = clampi(ix1, 0, dx.to_i32())
+    let cy0: i32 = clampi(iy0, 0, dy.to_i32())
+    let cy1: i32 = clampi(iy1, 0, dy.to_i32())
+    let cz0: i32 = clampi(iz0, 0, dz.to_i32())
+    let cz1: i32 = clampi(iz1, 0, dz.to_i32())
+    let ux: u64 = dx.to_u64()
+    let uy: u64 = dy.to_u64()
+    for z in cz0.to_u64()..cz1.to_u64() {
+        for y in cy0.to_u64()..cy1.to_u64() {
+            for x in cx0.to_u64()..cx1.to_u64() {
+                a[vox_index(x, y, z, ux, uy)] = val
+            }
+        }
+    }
+}
+
+// ---- Terrain-Höhenkarten ----
+
+pub fn cliff_height(x: f32, z: f32) -> f32 {
+    let dx: f32 = x - LAKE_CX
+    let dz: f32 = z - LAKE_CZ
+    let dist: f32 = std.f32.sqrt(dx * dx + dz * dz) - LAKE_RADIUS
+    if dist <= 0.0 { return 0.0 }
+    let rough: f32 = noise2(x * 0.012 + 3.1, z * 0.012 - 7.4)
+    let strata: f32 = noise2(x * 0.06 - 2.0, z * 0.06 + 5.0)
+    minf(165.0, 34.0 + dist * 0.45 + rough * 34.0 + strata * 12.0)
+}
+
+pub fn terrain_height(x: f32, z: f32) -> f32 {
+    if inside_lake(x, z, 0.0) {
+        lake_floor_y(x, z)
+    } else {
+        cliff_height(x, z)
+    }
+}
+
+pub fn terrain_material(x: f32, z: f32, h: f32) -> u8 {
+    if inside_lake(x, z, 0.0) {
+        let n: f32 = noise2(x * 0.13 + 2.0, z * 0.13 - 4.0)
+        if h > -11.0 {
+            if n > 0.58 { 3 } else { 4 }
+        } else if h > -22.0 {
+            if n > 0.55 { 3 } else { 2 }
+        } else if h > -45.0 {
+            if n > 0.62 { 2 } else { 3 }
+        } else {
+            if n > 0.55 { 1 } else { 30 }
+        }
+    } else {
+        let n: f32 = noise2(x * 0.045 + 7.0, z * 0.045 - 3.0)
+        let m: f32 = noise2(x * 0.12 - 1.0, z * 0.12 + 4.0)
+        if h > 80.0 && m > 0.55 { return 7 }
+        if n > 0.72 { 8 }
+        else if n > 0.48 { 6 }
+        else if n > 0.29 { 7 }
+        else { 5 }
+    }
+}
+
+pub fn build_heightmap(ox: f32, oz: f32, cell: f32, base_y: f32, hstep: f32, dx: u16, dz: u16, lower_detail: bool) -> Vec<u8> {
+    let v: Vec<u8> = []
+    for z in 0..dz.to_u64() {
+        for x in 0..dx.to_u64() {
+            let wx: f32 = ox + (x.to_f32() + 0.5) * cell
+            let wz: f32 = oz + (z.to_f32() + 0.5) * cell
+            let h: f32 = terrain_height(wx, wz)
+            let lvl: i32 = std.f32.round((h - base_y) / hstep).to_i32()
+            if lower_detail && wx > -100.0 && wx < 60.0 && wz > -80.0 && wz < 80.0 {
+                lvl -= 2
+            }
+            if lvl < 1 { lvl = 1 }
+            if lvl > 255 { lvl = 255 }
+            let mat: u8 = terrain_material(wx, wz, h)
+            v.push(lvl.to_u8())
+            v.push(mat)
+        }
+    }
+    v
+}
+
+// ---- Boot als Voxelmodell ----
+
+pub fn build_boat_voxels() -> Vec<u8> {
+    let dx: u16 = 18
+    let dy: u16 = 17
+    let dz: u16 = 50
+    let ox: f32 = -4.5
+    let oy: f32 = -1.5
+    let oz: f32 = -12.5
+    let cell: f32 = 0.5
+    let v: Vec<u8> = make_voxels(dx, dy, dz)
+    // Rumpf
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -3.0, 3.0, -1.5, -1.0, -10.5, 10.5, 17)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -3.5, 3.5, -1.0, 0.5, -11.5, 11.5, 16)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -4.0, 4.0, 0.5, 1.0, -11.5, 11.5, 16)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -4.0, 4.0, 1.0, 1.5, -11.5, 11.5, 18)
+    // Bug und Heck abgestuft
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, -0.5, 1.5, -12.5, -11.5, 16)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -3.0, 3.0, -1.0, 1.0, -12.0, -11.5, 17)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -3.0, 3.0, -0.5, 1.5, 11.5, 12.5, 16)
+    // Reling
+    for i in 0..10u64 {
+        let z: f32 = -10.5 + i.to_f32() * 2.3
+        vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -4.0, -3.5, 1.5, 2.0, z, z + 0.5, 20)
+        vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 3.5, 4.0, 1.5, 2.0, z, z + 0.5, 20)
+    }
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -4.0, -3.5, 2.0, 2.5, -11.0, 11.0, 20)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 3.5, 4.0, 2.0, 2.5, -11.0, 11.0, 20)
+    // Kajüte: Wände
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, -2.0, 1.5, 4.0, -9.5, 9.0, 18)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 2.0, 2.5, 1.5, 4.0, -9.5, -8.5, 18)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 2.0, 2.5, 1.5, 4.0, -7.0, -4.5, 18)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 2.0, 2.5, 1.5, 4.0, -3.0, 6.0, 18)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 2.0, 2.5, 1.5, 4.0, 7.5, 9.0, 18)
+    // Querwände
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 1.5, 4.0, -6.0, -5.5, 18)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 1.5, 4.0, -2.0, -1.5, 18)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 1.5, 4.0, 1.0, 1.5, 18)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 1.5, 4.0, 4.0, 4.5, 18)
+    // Front/Heckwand
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 1.5, 4.0, -9.5, -9.0, 18)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 1.5, 4.0, 8.5, 9.0, 18)
+    // Fenster (dunkles Glas)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, -2.0, 2.5, 3.0, -8.5, -6.5, 24)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, -2.0, 2.5, 3.0, -1.0, 1.0, 24)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 2.0, 2.5, 2.5, 3.0, -3.0, -2.0, 24)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 2.0, 2.5, 2.5, 3.0, 2.0, 4.0, 24)
+    // Dach
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 3.5, 4.0, -9.5, 9.0, 17)
+    // Brücke
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, -2.0, 4.0, 6.5, -9.5, -5.5, 19)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, 2.0, 2.5, 4.0, 6.5, -9.5, -5.5, 19)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 4.0, 5.0, -9.5, -9.0, 19)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 6.0, 6.5, -9.5, -9.0, 19)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 5.0, 6.0, -9.5, -9.0, 24)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, -2.0, 4.0, 6.5, -5.5, -5.0, 19)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -1.0, 2.5, 4.0, 6.5, -5.5, -5.0, 19)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 6.5, 7.0, -9.5, -5.0, 17)
+    // Einbauten
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -0.5, 0.5, 1.5, 2.0, 6.5, 7.5, 21)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.0, -1.0, 1.5, 2.0, 7.5, 8.5, 19)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.0, -0.5, 2.0, 2.5, 7.5, 8.5, 20)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -1.0, 1.0, 4.0, 5.0, -9.5, -9.0, 19)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -0.5, 0.5, 5.0, 5.5, -9.5, -9.0, 22)
+    // Niedergang / Dachleiter (Sprossen mit Lücken)
+    for i in 0..5u64 {
+        let y: f32 = 1.5 + i.to_f32() * 0.5
+        vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -0.5, 0.5, y, y + 0.3, 9.0, 9.5, 20)
+    }
+    // Wasserleiter Backbord (Sprossen mit Lücken)
+    for i in 0..6u64 {
+        let y: f32 = -1.5 + i.to_f32() * 0.5
+        vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -4.5, -4.0, y, y + 0.3, 5.5, 6.5, 20)
+    }
+    v
+}
+
+// ---- Tiefentempel als Voxelmodell ----
+
+pub fn pal_for_world_color(c: u32, emissive: f32) -> u8 {
+    if emissive > 0.5 { return 14 }
+    if c == COL_TEMPLE { return 9 }
+    if c == COL_TEMPLE_LIGHT { return 10 }
+    if c == COL_STONE { return 9 }
+    if c == COL_STONE_LIGHT { return 11 }
+    if c == COL_GLOW { return 14 }
+    10
+}
+
+pub fn build_temple_voxels(g: Game) -> Vec<u8> {
+    let dx: u16 = 87
+    let dy: u16 = 13
+    let dz: u16 = 87
+    let ox: f32 = TT_X - 43.5
+    let oy: f32 = TT_BODEN - 3.0
+    let oz: f32 = TT_Z - 43.5
+    let cell: f32 = 1.0
+    let v: Vec<u8> = make_voxels(dx, dy, dz)
+    for wb in g.world_boxes {
+        let idx: u8 = pal_for_world_color(wb.color, wb.emissive)
+        vfill_world_box(mut v, dx, dy, dz, ox, oy, oz, cell, wb.b, idx)
+    }
+    // Moos und Verwitterung auf dem Tempelgestein
+    let ux: u64 = dx.to_u64()
+    let uy: u64 = dy.to_u64()
+    for z in 0..dz.to_u64() {
+        for y in 0..dy.to_u64() {
+            for x in 0..dx.to_u64() {
+                let idx: u64 = vox_index(x, y, z, ux, uy)
+                let val: u8 = v[idx]
+                if val == 9 || val == 10 || val == 11 || val == 12 {
+                    let n: f32 = noise2(x.to_f32() * 0.35 + z.to_f32() * 0.11, y.to_f32() * 0.6 + z.to_f32() * 0.27)
+                    if n > 0.68 {
+                        v[idx] = 12
+                    } else if n < 0.16 && y > 3 {
+                        v[idx] = 13
+                    }
+                }
+            }
+        }
+    }
+    // Zusätzliche Trümmer und Stufen vor dem Tor (Weltseite westlich)
+    vfill_world_box(mut v, dx, dy, dz, ox, oy, oz, cell, box3(TT_X - 45.0, TT_BODEN - 1.0, TT_Z - 4.0, TT_X - 43.0, TT_BODEN, TT_Z - 2.0), 11)
+    vfill_world_box(mut v, dx, dy, dz, ox, oy, oz, cell, box3(TT_X - 44.5, TT_BODEN - 1.0, TT_Z + 3.0, TT_X - 42.5, TT_BODEN + 0.5, TT_Z + 5.0), 10)
+    vfill_world_box(mut v, dx, dy, dz, ox, oy, oz, cell, box3(TT_X - 43.5, TT_BODEN - 1.0, TT_Z - 10.0, TT_X - 42.5, TT_BODEN, TT_Z - 8.0), 12)
+    v
+}
+
+// ---- Versunkene Voxel-Pagode (wird mehrfach platziert) ----
+
+pub fn build_pagoda_voxels() -> Vec<u8> {
+    let dx: u16 = 12
+    let dy: u16 = 12
+    let dz: u16 = 12
+    let ox: f32 = -3.0
+    let oy: f32 = 0.0
+    let oz: f32 = -3.0
+    let cell: f32 = 0.5
+    let v: Vec<u8> = make_voxels(dx, dy, dz)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -3.0, 3.0, 0.0, 0.5, -3.0, 3.0, 27)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 0.5, 1.0, -2.5, 2.5, 10)
+    for sx in [-1.5f32, 1.0] {
+        for sz in [-1.5f32, 1.0] {
+            vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, sx, sx + 0.5, 1.0, 3.5, sz, sz + 0.5, 11)
+        }
+    }
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -3.0, 3.0, 3.5, 4.0, -3.0, 3.0, 28)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.5, 2.5, 4.0, 4.5, -2.5, 2.5, 27)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -2.0, 2.0, 4.5, 5.0, -2.0, 2.0, 28)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -1.0, 1.0, 5.0, 5.5, -1.0, 1.0, 27)
+    vfill_m(mut v, dx, dy, dz, ox, oy, oz, cell, -0.5, 0.5, 5.5, 6.0, -0.5, 0.5, 14)
+    v
+}
+
+pub fn emit_voxel_defs(mut g: Game) {
+    // Globales Höhenkarten-Terrain (Seeboden + Steilküsten-Ring)
+    let global_data: Vec<u8> = build_heightmap(LAKE_CX - 1100.0, LAKE_CZ - 1100.0, 2200.0 / 80.0, -108.0, 2.0, 80, 80, true)
+    write_heightmap_def(mut g.out, CHUNK_GLOBAL_TERRAIN, LAKE_CX - 1100.0, -108.0, LAKE_CZ - 1100.0, 2200.0 / 80.0, 2.0, 80, 80, global_data)
+    // Detailbereich um Boot, Küste und Startgebiet
+    let shore_data: Vec<u8> = build_heightmap(-100.0, -80.0, 2.0, -18.0, 1.5, 80, 80, false)
+    write_heightmap_def(mut g.out, CHUNK_SHORE_TERRAIN, -100.0, -18.0, -80.0, 2.0, 1.5, 80, 80, shore_data)
+    // Boot, Tempel, Pagode
+    let boat_data: Vec<u8> = build_boat_voxels()
+    write_chunk_def(mut g.out, CHUNK_BOAT, -4.5, -1.5, -12.5, 0.5, 18, 17, 50, boat_data)
+    let temple_data: Vec<u8> = build_temple_voxels(g)
+    write_chunk_def(mut g.out, CHUNK_TEMPLE, TT_X - 43.5, TT_BODEN - 3.0, TT_Z - 43.5, 1.0, 87, 13, 87, temple_data)
+    let pagoda_data: Vec<u8> = build_pagoda_voxels()
+    write_chunk_def(mut g.out, CHUNK_PAGODA, -3.0, 0.0, -3.0, 0.5, 12, 12, 12, pagoda_data)
+}
